@@ -4,6 +4,7 @@ import path from 'path';
 import dotenv from 'dotenv';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { createServer as createViteServer } from 'vite';
+import { sendRequestConfirmation, sendRequestStatusUpdate } from './server/email.ts';
 import {
   hashPassword,
   sanitizeImageUrl,
@@ -597,7 +598,8 @@ async function startServer() {
       createdAt: new Date().toISOString(),
     });
 
-    res.status(201).json({ appointment: created });
+    const emailNotification = await sendRequestConfirmation(created);
+    res.status(201).json({ appointment: created, emailNotification });
   });
 
   app.patch('/api/appointments/:id', requireAdminOrSuper, async (req: AuthedRequest, res) => {
@@ -617,7 +619,13 @@ async function startServer() {
     const nextNotes = typeof adminNotes === 'string' ? adminNotes.trim() : target.adminNotes;
 
     const updated = await updateAppointmentStatus(target.id, nextStatus, nextNotes);
-    res.json({ appointment: updated });
+    if (!updated) {
+      res.status(404).json({ error: 'Submission not found.' });
+      return;
+    }
+    const emailNotification =
+      updated.status !== target.status ? await sendRequestStatusUpdate(updated) : null;
+    res.json({ appointment: updated, emailNotification });
   });
 
   // Clinic Center — Medicines Inventory

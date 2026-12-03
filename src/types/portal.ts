@@ -136,6 +136,11 @@ export interface ServiceSubmission {
   createdAt: string;
 }
 
+export interface EmailNotificationResult {
+  sent: boolean;
+  message: string;
+}
+
 export interface MedicineItem {
   id: string;
   name: string;

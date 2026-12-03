@@ -1,6 +1,7 @@
 import type {
   AnnouncementItem,
   AppointmentStatus,
+  EmailNotificationResult,
   BootstrapStatus,
   MedicineItem,
   PlumagePost,
@@ -164,7 +165,7 @@ export const api = {
     },
     token?: string | null
   ) =>
-    request<{ appointment: ServiceSubmission }>('/api/appointments', {
+    request<{ appointment: ServiceSubmission; emailNotification: EmailNotificationResult }>('/api/appointments', {
       method: 'POST',
       body: JSON.stringify(body),
     }, token),
@@ -174,7 +175,10 @@ export const api = {
     id: string,
     body: { status: AppointmentStatus; adminNotes: string }
   ) =>
-    request<{ appointment: ServiceSubmission }>(`/api/appointments/${encodeURIComponent(id)}`, {
+    request<{
+      appointment: ServiceSubmission;
+      emailNotification: EmailNotificationResult | null;
+    }>(`/api/appointments/${encodeURIComponent(id)}`, {
       method: 'PATCH',
       body: JSON.stringify(body),
     }, token),

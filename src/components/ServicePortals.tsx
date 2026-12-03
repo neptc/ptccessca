@@ -10,6 +10,7 @@ import {
   SPORTS_OPTIONS,
   getAdminPortal,
   type AdminDepartment,
+  type EmailNotificationResult,
   type MedicineItem,
   type PlumagePost,
   type ServiceSubmission,
@@ -90,6 +91,7 @@ export function ServicePortals({
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState('');
   const [confirmedRef, setConfirmedRef] = useState<ServiceSubmission | null>(null);
+  const [emailNotification, setEmailNotification] = useState<EmailNotificationResult | null>(null);
 
   // Clinic Medicines state
   const [medicines, setMedicines] = useState<MedicineItem[]>([]);
@@ -324,6 +326,7 @@ export function ServicePortals({
     setSubmitting(true);
     setSubmitError('');
     setConfirmedRef(null);
+    setEmailNotification(null);
 
     const meta = resolveSubmissionMetadata();
     try {
@@ -345,6 +348,7 @@ export function ServicePortals({
         token
       );
       setConfirmedRef(res.appointment);
+      setEmailNotification(res.emailNotification);
       onSubmissionCreated(res.appointment);
       setNotes('');
       setAttachmentUrl('');
@@ -963,6 +967,16 @@ export function ServicePortals({
                       {confirmedRef.subOption ? ` — ${confirmedRef.subOption}` : ''}
                       {confirmedRef.counselorName ? ` (${confirmedRef.counselorName})` : ''}.
                     </p>
+                    {emailNotification && (
+                      <p
+                        className={`mt-2 ${emailNotification.sent ? 'text-emerald-800' : 'text-amber-800'}`}
+                        role="status"
+                      >
+                        {emailNotification.sent
+                          ? `A confirmation was emailed to ${applicantEmail}.`
+                          : emailNotification.message}
+                      </p>
+                    )}
                   </div>
                 </div>
               )}

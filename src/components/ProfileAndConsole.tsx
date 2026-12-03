@@ -7,6 +7,7 @@ import {
   type AdminDepartment,
   type AppointmentStatus,
   type BootstrapStatus,
+  type EmailNotificationResult,
   type ServiceSubmission,
   type SiteSettings,
   type UserProfile,
@@ -59,6 +60,7 @@ export function ProfileAndConsole({
   const [loadingQueue, setLoadingQueue] = useState(false);
   const [deptFilter, setDeptFilter] = useState<string>('All');
   const [editingNotes, setEditingNotes] = useState<Record<string, string>>({});
+  const [statusEmailMessages, setStatusEmailMessages] = useState<Record<string, EmailNotificationResult>>({});
 
   // Super Admin Users state
   const [accounts, setAccounts] = useState<UserProfile[]>([]);
@@ -182,6 +184,10 @@ export function ProfileAndConsole({
         adminNotes: editingNotes[id] ?? '',
       });
       setAppointments((prev) => prev.map((a) => (a.id === id ? res.appointment : a)));
+      const emailNotification = res.emailNotification;
+      if (emailNotification) {
+        setStatusEmailMessages((prev) => ({ ...prev, [id]: emailNotification }));
+      }
     } catch (err) {
       setProfileErr((err as Error).message);
     }
@@ -583,30 +589,40 @@ export function ProfileAndConsole({
                   </div>
 
                   {isAdminOrSuper ? (
-                    <div className="pt-2 border-t border-stone-100 flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
-                      <input
-                        type="text"
-                        value={editingNotes[apt.id] ?? ''}
-                        onChange={(e) =>
-                          setEditingNotes((prev) => ({ ...prev, [apt.id]: e.target.value }))
-                        }
-                        placeholder="Add office / counselor remarks..."
-                        className="flex-1 px-3 py-1.5 text-xs border border-stone-300 rounded-lg"
-                      />
-                      <select
-                        value={apt.status}
-                        onChange={(e) =>
-                          handleUpdateAppointment(apt.id, e.target.value as AppointmentStatus)
-                        }
-                        className="px-3 py-1.5 text-xs bg-white border border-stone-300 rounded-lg font-medium"
-                      >
-                        <option value="Pending">Pending</option>
-                        <option value="Approved">Approved</option>
-                        <option value="Scheduled">Scheduled</option>
-                        <option value="Completed">Completed</option>
-                        <option value="Declined">Declined</option>
-                      </select>
-                    </div>
+                    <>
+                      <div className="pt-2 border-t border-stone-100 flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                        <input
+                          type="text"
+                          value={editingNotes[apt.id] ?? ''}
+                          onChange={(e) =>
+                            setEditingNotes((prev) => ({ ...prev, [apt.id]: e.target.value }))
+                          }
+                          placeholder="Add office / counselor remarks..."
+                          className="flex-1 px-3 py-1.5 text-xs border border-stone-300 rounded-lg"
+                        />
+                        <select
+                          value={apt.status}
+                          onChange={(e) =>
+                            handleUpdateAppointment(apt.id, e.target.value as AppointmentStatus)
+                          }
+                          className="px-3 py-1.5 text-xs bg-white border border-stone-300 rounded-lg font-medium"
+                        >
+                          <option value="Pending">Pending</option>
+                          <option value="Approved">Approved</option>
+                          <option value="Scheduled">Scheduled</option>
+                          <option value="Completed">Completed</option>
+                          <option value="Declined">Declined</option>
+                        </select>
+                      </div>
+                      {statusEmailMessages[apt.id] && (
+                        <p
+                          className={`text-xs ${statusEmailMessages[apt.id].sent ? 'text-emerald-800' : 'text-amber-800'}`}
+                          role="status"
+                        >
+                          {statusEmailMessages[apt.id].message}
+                        </p>
+                      )}
+                    </>
                   ) : (
                     apt.adminNotes && (
                       <p className="text-xs text-emerald-950 bg-emerald-50 border border-emerald-200 rounded p-2.5">
