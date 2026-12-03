@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { api } from '../lib/api';
 import type { UserProfile } from '../types/portal';
 
@@ -8,6 +8,8 @@ interface RegistrationPageProps {
 }
 
 export function RegistrationPage({ inviteCode, onRegistered }: RegistrationPageProps) {
+  const [inviteStatus, setInviteStatus] = useState<'checking' | 'available' | 'unavailable' | 'error'>('checking');
+  const [inviteStatusError, setInviteStatusError] = useState('');
   const [fullName, setFullName] = useState('');
   const [username, setUsername] = useState('');
   const [email, setEmail] = useState('');
@@ -15,6 +17,37 @@ export function RegistrationPage({ inviteCode, onRegistered }: RegistrationPageP
   const [studentOrEmployeeId, setStudentOrEmployeeId] = useState('');
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    setInviteStatus('checking');
+    setInviteStatusError('');
+
+    if (!/^[A-Za-z0-9_-]{40,50}$/.test(inviteCode)) {
+      setInviteStatus('unavailable');
+      return () => {
+        active = false;
+      };
+    }
+
+    api.isRegistrationInviteAvailable(null, inviteCode)
+      .then(({ available }) => {
+        if (active) setInviteStatus(available ? 'available' : 'unavailable');
+      })
+      .catch((statusError: unknown) => {
+        if (!active) return;
+        setInviteStatusError(
+          statusError instanceof Error
+            ? statusError.message
+            : 'Could not verify this registration link. Try again later.'
+        );
+        setInviteStatus('error');
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [inviteCode]);
 
   async function handleSubmit(event: FormEvent) {
     event.preventDefault();
@@ -49,9 +82,17 @@ export function RegistrationPage({ inviteCode, onRegistered }: RegistrationPageP
           This private invitation sets your role and department. It expires after one use or seven days.
         </p>
 
-        {!inviteCode ? (
+        {inviteStatus === 'checking' ? (
+          <p className="mt-5 rounded-lg border border-stone-200 bg-stone-50 px-3 py-2 text-sm text-stone-700" role="status">
+            Checking this registration link...
+          </p>
+        ) : inviteStatus === 'error' ? (
           <p className="mt-5 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800" role="alert">
-            This registration link is missing its invitation code. Ask the Super Admin for a new link.
+            {inviteStatusError}
+          </p>
+        ) : inviteStatus === 'unavailable' ? (
+          <p className="mt-5 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800" role="alert">
+            This registration link is invalid, expired, or has already been used. Ask the Super Admin for a new link.
           </p>
         ) : (
           <form onSubmit={handleSubmit} className="mt-6 space-y-4">

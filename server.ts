@@ -223,13 +223,14 @@ export async function createApiApp() {
     res.status(201).json({ inviteCode, expiresAt });
   });
 
-  app.get('/api/registration-invites/:inviteCode/status', requireSuperAdmin, async (req, res) => {
+  app.get('/api/registration-invites/:inviteCode/status', async (req, res) => {
     const inviteCode = String(req.params.inviteCode);
     if (!/^[A-Za-z0-9_-]{40,50}$/.test(inviteCode)) {
       res.status(400).json({ error: 'Invalid invitation code.' });
       return;
     }
     const tokenHash = crypto.createHash('sha256').update(inviteCode).digest('hex');
+    res.set('Cache-Control', 'no-store');
     res.json({ available: await isRegistrationInviteAvailable(tokenHash) });
   });
 

@@ -96,7 +96,7 @@ export const api = {
       body: JSON.stringify(body),
     }, token),
 
-  isRegistrationInviteAvailable: (token: string, inviteCode: string) =>
+  isRegistrationInviteAvailable: (token: string | null, inviteCode: string) =>
     request<{ available: boolean }>(
       `/api/registration-invites/${encodeURIComponent(inviteCode)}/status`,
       {},

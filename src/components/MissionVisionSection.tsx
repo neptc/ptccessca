@@ -122,7 +122,7 @@ export function MissionVisionSection({
               <h2 className="font-display text-3xl font-semibold text-white">
                 Mission
               </h2>
-              <p className="text-base sm:text-lg text-stone-100 leading-relaxed mt-3 whitespace-pre-line">
+              <p className="text-lg sm:text-xl text-stone-100 leading-relaxed mt-3 whitespace-pre-line">
                 {settings.missionText || DEFAULT_MISSION_TEXT}
               </p>
             </div>
@@ -130,7 +130,7 @@ export function MissionVisionSection({
               <h2 className="font-display text-3xl font-semibold text-white">
                 Vision
               </h2>
-              <p className="text-base sm:text-lg text-stone-100 leading-relaxed mt-3 whitespace-pre-line">
+              <p className="text-lg sm:text-xl text-stone-100 leading-relaxed mt-3 whitespace-pre-line">
                 {settings.visionText || DEFAULT_VISION_TEXT}
               </p>
             </div>

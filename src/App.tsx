@@ -16,13 +16,56 @@ import type {
   UserProfile,
 } from './types/portal';
 
+const AUTH_STORAGE_KEY = 'ptc-cessca-session';
+
+interface AuthSession {
+  token: string;
+  user: UserProfile | null;
+}
+
+function clearStoredSession() {
+  try {
+    window.localStorage.removeItem(AUTH_STORAGE_KEY);
+  } catch (error) {
+    console.error('Unable to clear the saved sign-in session:', error);
+  }
+}
+
+function readStoredSession(): AuthSession | null {
+  try {
+    const stored = window.localStorage.getItem(AUTH_STORAGE_KEY);
+    if (!stored) return null;
+
+    const session = JSON.parse(stored) as Partial<AuthSession>;
+    if (
+      typeof session.token !== 'string' ||
+      !session.token ||
+      (session.user !== null &&
+        (typeof session.user !== 'object' ||
+          typeof session.user.id !== 'string' ||
+          typeof session.user.fullName !== 'string' ||
+          typeof session.user.email !== 'string' ||
+          !['super_admin', 'admin', 'user'].includes(session.user.role)))
+    ) {
+      clearStoredSession();
+      return null;
+    }
+
+    return { token: session.token, user: session.user ?? null };
+  } catch (error) {
+    console.error('Unable to read the saved sign-in session:', error);
+    clearStoredSession();
+    return null;
+  }
+}
+
 export default function App() {
   const [activeTab, setActiveTab] = useState<MainTab>('homepage');
   const [authModalOpen, setAuthModalOpen] = useState(false);
 
-  // Bearer token held strictly in React memory (never localStorage)
-  const [token, setToken] = useState<string | null>(null);
-  const [user, setUser] = useState<UserProfile | null>(null);
+  const [session, setSession] = useState<AuthSession | null>(readStoredSession);
+  const token = session?.token ?? null;
+  const user = session?.user ?? null;
 
   const [bootstrapStatus, setBootstrapStatus] = useState<BootstrapStatus>({
     hasSuperAdmin: true,
@@ -47,6 +90,44 @@ export default function App() {
     isRegistrationPage && window.location.hash.length > 1
       ? decodeURIComponent(window.location.hash.slice(1))
       : '';
+
+  useEffect(() => {
+    if (!session?.token) {
+      clearStoredSession();
+      return;
+    }
+
+    try {
+      window.localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(session));
+    } catch (error) {
+      console.error('Unable to persist the sign-in session in this browser:', error);
+    }
+  }, [session]);
+
+  useEffect(() => {
+    if (!session?.token) return;
+    let active = true;
+    api.getMe(session.token)
+      .then(({ user: verifiedUser }) => {
+        if (active) {
+          setSession((current) =>
+            current?.token === session.token ? { token: session.token, user: verifiedUser } : current
+          );
+        }
+      })
+      .catch((error: unknown) => {
+        if (!active) return;
+        if (error instanceof Error && error.message === 'Authentication required.') {
+          setSession((current) => current?.token === session.token ? null : current);
+        } else {
+          console.error('Unable to validate the restored sign-in session:', error);
+        }
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [session?.token]);
 
   useEffect(() => {
     api.getBootstrapStatus()
@@ -87,8 +168,7 @@ export default function App() {
   }
 
   function handleAuthenticated(nextToken: string, nextUser: UserProfile) {
-    setToken(nextToken);
-    setUser(nextUser);
+    setSession({ token: nextToken, user: nextUser });
     setBootstrapStatus((prev) => ({
       ...prev,
       hasSuperAdmin: prev.hasSuperAdmin || nextUser.role === 'super_admin',
@@ -100,11 +180,16 @@ export default function App() {
   }
 
   function handleSignOut() {
-    setToken(null);
-    setUser(null);
+    setSession(null);
     if (activeTab === 'profile') {
       setActiveTab('homepage');
     }
+  }
+
+  function handleProfileUpdated(nextUser: UserProfile) {
+    setSession((current) =>
+      current ? { ...current, user: nextUser } : current
+    );
   }
 
   if (isRegistrationPage) {
@@ -173,7 +258,7 @@ export default function App() {
             token={token}
             bootstrapStatus={bootstrapStatus}
             siteSettings={siteSettings}
-            onProfileUpdated={setUser}
+            onProfileUpdated={handleProfileUpdated}
             onSiteSettingsUpdated={setSiteSettings}
             onSignOut={handleSignOut}
           />

@@ -1,5 +1,5 @@
 import { useEffect, useState, type ChangeEvent, type FormEvent } from 'react';
-import { ImagePlus, LogOut, Trash2, UserPlus } from 'lucide-react';
+import { ImagePlus, LogOut, Trash2 } from 'lucide-react';
 import { api } from '../lib/api';
 import { DEFAULT_MISSION_TEXT, DEFAULT_VISION_TEXT } from '../lib/siteDefaults';
 import {
@@ -11,7 +11,6 @@ import {
   type ServiceSubmission,
   type SiteSettings,
   type UserProfile,
-  type UserRole,
 } from '../types/portal';
 
 interface ProfileAndConsoleProps {
@@ -69,14 +68,6 @@ export function ProfileAndConsole({
   // Super Admin Users state
   const [accounts, setAccounts] = useState<UserProfile[]>([]);
   const [loadingAccounts, setLoadingAccounts] = useState(false);
-  const [newFullName, setNewFullName] = useState('');
-  const [newUsername, setNewUsername] = useState('');
-  const [newEmail, setNewEmail] = useState('');
-  const [newAcctPassword, setNewAcctPassword] = useState('');
-  const [newRole, setNewRole] = useState<UserRole>('admin');
-  const [newDept, setNewDept] = useState<AdminDepartment>('Guidance');
-  const [newTitle, setNewTitle] = useState('');
-  const [newOfficeHours, setNewOfficeHours] = useState('');
   const [acctError, setAcctError] = useState('');
   const [inviteRole, setInviteRole] = useState<'admin' | 'user'>('admin');
   const [inviteDepartment, setInviteDepartment] = useState<AdminDepartment>('Guidance');
@@ -262,33 +253,8 @@ export function ProfileAndConsole({
     }
   }
 
-  async function handleCreateAccount(e: FormEvent) {
-    e.preventDefault();
-    setAcctError('');
-    try {
-      const res = await api.createUserAccount(token, {
-        fullName: newFullName,
-        username: newUsername,
-        email: newEmail,
-        password: newAcctPassword,
-        role: newRole,
-        department: newDept,
-        title: newTitle,
-        officeHours: newOfficeHours,
-      });
-      setAccounts((prev) => [res.user, ...prev]);
-      setNewFullName('');
-      setNewUsername('');
-      setNewEmail('');
-      setNewAcctPassword('');
-      setNewTitle('');
-      setNewOfficeHours('');
-    } catch (err) {
-      setAcctError((err as Error).message);
-    }
-  }
-
   async function handleDeleteAccount(id: string) {
+    setAcctError('');
     try {
       await api.deleteUserAccount(token, id);
       setAccounts((prev) => prev.filter((a) => a.id !== id));
@@ -766,6 +732,11 @@ export function ProfileAndConsole({
               {profileErr}
             </p>
           )}
+          {acctError && (
+            <p className="text-sm text-red-700" role="alert">
+              {acctError}
+            </p>
+          )}
           <form
             onSubmit={handleCreateRegistrationInvite}
             className="rounded-xl border border-emerald-200 bg-emerald-50 p-6 space-y-4"
@@ -836,152 +807,6 @@ export function ProfileAndConsole({
               </div>
             )}
           </form>
-          <form
-            onSubmit={handleCreateAccount}
-            className="bg-white border border-stone-200 rounded-xl p-4 sm:p-6 space-y-4"
-          >
-            <div className="pb-4 border-b border-stone-200">
-              <h3 className="font-display text-xl font-semibold text-stone-900">
-                Create Admin or User Account
-              </h3>
-              <p className="text-xs text-stone-500 mt-0.5">
-                Assign each Admin to one department; their console and management permissions are limited to that function.
-              </p>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-              <div>
-                <label className="block text-xs font-medium text-stone-700 mb-1.5">
-                  Full Name
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={newFullName}
-                  onChange={(e) => setNewFullName(e.target.value)}
-                  placeholder="e.g. Sir Kim"
-                  className="w-full px-3 py-2 text-sm border border-stone-300 rounded-lg"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-stone-700 mb-1.5">
-                  Username
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={newUsername}
-                  onChange={(e) => setNewUsername(e.target.value)}
-                  placeholder="sir_kim_guidance"
-                  className="w-full px-3 py-2 text-sm border border-stone-300 rounded-lg"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-stone-700 mb-1.5">
-                  Email
-                </label>
-                <input
-                  type="email"
-                  required
-                  value={newEmail}
-                  onChange={(e) => setNewEmail(e.target.value)}
-                  placeholder="counselor@paterostechnologicalcollege.edu.ph"
-                  className="w-full px-3 py-2 text-sm border border-stone-300 rounded-lg"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-stone-700 mb-1.5">
-                  Role
-                </label>
-                <select
-                  value={newRole}
-                  onChange={(e) => {
-                    const role = e.target.value as UserRole;
-                    setNewRole(role);
-                    if (role === 'admin' && newDept === 'All') setNewDept('Guidance');
-                  }}
-                  className="w-full px-3 py-2 text-sm bg-white border border-stone-300 rounded-lg"
-                >
-                  <option value="admin">Department Admin</option>
-                  <option value="super_admin" disabled={superAdminAccounts.length >= 1}>
-                    CESSCA Super Admin
-                  </option>
-                  <option value="user">User / Student</option>
-                </select>
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-stone-700 mb-1.5">
-                  Assigned Office / Department
-                </label>
-                <select
-                  value={newDept}
-                  onChange={(e) => setNewDept(e.target.value as AdminDepartment)}
-                  className="w-full px-3 py-2 text-sm bg-white border border-stone-300 rounded-lg"
-                >
-                  {ADMIN_DEPARTMENTS.filter((d) => newRole !== 'admin' || d !== 'All').map((d) => (
-                    <option key={d} value={d}>
-                      {d}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-stone-700 mb-1.5">
-                  Temporary Password
-                </label>
-                <input
-                  type="password"
-                  required
-                  minLength={6}
-                  value={newAcctPassword}
-                  onChange={(e) => setNewAcctPassword(e.target.value)}
-                  placeholder="Min. 6 characters"
-                  className="w-full px-3 py-2 text-sm border border-stone-300 rounded-lg"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-stone-700 mb-1.5">
-                  Title (Optional)
-                </label>
-                <input
-                  type="text"
-                  value={newTitle}
-                  onChange={(e) => setNewTitle(e.target.value)}
-                  placeholder="Guidance Counselor"
-                  className="w-full px-3 py-2 text-sm border border-stone-300 rounded-lg"
-                />
-              </div>
-              <div className="sm:col-span-2">
-                <label className="block text-xs font-medium text-stone-700 mb-1.5">
-                  Office Hours (Optional)
-                </label>
-                <input
-                  type="text"
-                  value={newOfficeHours}
-                  onChange={(e) => setNewOfficeHours(e.target.value)}
-                  placeholder="Mon–Fri, 9:00 AM – 4:00 PM"
-                  className="w-full px-3 py-2 text-sm border border-stone-300 rounded-lg"
-                />
-              </div>
-            </div>
-
-            {acctError && <p className="text-xs text-red-700">{acctError}</p>}
-
-            <div className="flex justify-end">
-              <button
-                type="submit"
-                disabled={
-                  (newRole === 'admin' && departmentAdminAccounts.length >= ADMIN_ACCOUNT_SLOTS) ||
-                  (newRole === 'super_admin' && superAdminAccounts.length >= 1)
-                }
-                className="inline-flex items-center gap-2 px-5 py-2 text-xs font-semibold text-white bg-emerald-900 rounded-lg hover:bg-emerald-800"
-              >
-                <UserPlus className="w-4 h-4" />
-                <span>Create Account</span>
-              </button>
-            </div>
-          </form>
-
           <div className="bg-white border border-stone-200 rounded-xl p-4 sm:p-6">
             <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2 mb-4">
               <div>
