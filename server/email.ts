@@ -7,6 +7,26 @@ interface EmailDetail {
   value: string;
 }
 
+function formatPhilippineDateTime(value: string): string {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+
+  const formatted = new Intl.DateTimeFormat('en-PH', {
+    dateStyle: 'long',
+    timeStyle: 'short',
+    timeZone: 'Asia/Manila',
+  }).format(date);
+  return `${formatted} PHT (UTC+8)`;
+}
+
+function formatPhilippineSchedule(date: string, time: string): string {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(time)) {
+    return `${date || 'Date not specified'} ${time} PHT (UTC+8)`.trim();
+  }
+
+  return formatPhilippineDateTime(`${date}T${time}:00+08:00`);
+}
+
 function escapeHtml(value: string): string {
   return value.replace(/[&<>"']/g, (character) => {
     const entities: Record<string, string> = {
@@ -95,11 +115,12 @@ export function sendRequestConfirmation(
     [
       { label: 'Request Status', value: appointment.status },
       { label: 'Reference No.', value: appointment.referenceCode },
+      { label: 'Submitted At', value: formatPhilippineDateTime(appointment.createdAt) },
       { label: 'Service', value: appointment.serviceName },
       { label: 'Department', value: appointment.department },
       {
         label: 'Preferred Schedule',
-        value: `${appointment.preferredDate || 'Not specified'} ${appointment.preferredTime}`.trim(),
+        value: formatPhilippineSchedule(appointment.preferredDate, appointment.preferredTime),
       },
     ]
   );
@@ -116,13 +137,14 @@ export function sendNewRequestNotification(
     [
       { label: 'Request Status', value: appointment.status },
       { label: 'Reference No.', value: appointment.referenceCode },
+      { label: 'Submitted At', value: formatPhilippineDateTime(appointment.createdAt) },
       { label: 'Applicant', value: appointment.applicantName },
       { label: 'Applicant Email', value: appointment.applicantEmail },
       { label: 'Service', value: appointment.serviceName },
       { label: 'Department', value: appointment.department },
       {
         label: 'Preferred Schedule',
-        value: `${appointment.preferredDate || 'Not specified'} ${appointment.preferredTime}`.trim(),
+        value: formatPhilippineSchedule(appointment.preferredDate, appointment.preferredTime),
       },
     ]
   );
@@ -134,13 +156,14 @@ export function sendRequestStatusUpdate(
   const details = [
     { label: 'Request Status', value: appointment.status },
     { label: 'Reference No.', value: appointment.referenceCode },
+    { label: 'Updated At', value: formatPhilippineDateTime(new Date().toISOString()) },
     { label: 'Service', value: appointment.serviceName },
   ];
   if (appointment.preferredDate || appointment.preferredTime) {
     details.push(
       {
         label: 'Schedule',
-        value: `${appointment.preferredDate || 'Date not specified'} ${appointment.preferredTime}`.trim(),
+        value: formatPhilippineSchedule(appointment.preferredDate, appointment.preferredTime),
       }
     );
   }
