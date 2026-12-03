@@ -51,6 +51,7 @@ import {
   type ServiceSubmission,
   type UserRole,
   canManageAnnouncementCategory,
+  isAvailableAppointmentTime,
 } from './src/types/portal.ts';
 
 dotenv.config();
@@ -551,6 +552,14 @@ async function startServer() {
       });
       return;
     }
+    const normalizedPreferredTime =
+      typeof preferredTime === 'string' ? preferredTime.trim() : '';
+    if (normalizedPreferredTime && !isAvailableAppointmentTime(normalizedPreferredTime)) {
+      res.status(400).json({
+        error: 'Choose an appointment time between 8:00 AM and 5:00 PM.',
+      });
+      return;
+    }
 
     const validDivision: ServiceSubmission['division'] =
       division === 'CESSCA Services' ||
@@ -576,7 +585,7 @@ async function startServer() {
       applicantEmail: normalizedApplicantEmail,
       studentId: typeof studentId === 'string' ? studentId.trim() : '',
       preferredDate: typeof preferredDate === 'string' ? preferredDate.trim() : '',
-      preferredTime: typeof preferredTime === 'string' ? preferredTime.trim() : '',
+      preferredTime: normalizedPreferredTime,
       notes: typeof notes === 'string' ? notes.trim() : '',
       attachmentUrl:
         typeof attachmentUrl === 'string' && attachmentUrl.trim() ? sanitizeImageUrl(attachmentUrl) : '',

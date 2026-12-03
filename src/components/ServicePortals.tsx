@@ -1124,10 +1124,14 @@ export function ServicePortals({
                     </label>
                     <input
                       type="time"
+                      min="08:00"
+                      max="17:00"
+                      step={900}
                       value={preferredTime}
                       onChange={(e) => setPreferredTime(e.target.value)}
                       className="w-full px-3 py-2 text-sm font-mono border border-stone-300 rounded-lg focus:outline-none focus:border-emerald-900"
                     />
+                    <p className="mt-1 text-xs text-stone-500">Available daily from 8:00 AM to 5:00 PM.</p>
                   </div>
                 </div>
 

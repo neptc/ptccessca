@@ -110,6 +110,11 @@ export type AppointmentStatus =
   | 'Completed'
   | 'Declined';
 
+export function isAvailableAppointmentTime(time: string): boolean {
+  if (!/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(time)) return false;
+  return time >= '08:00' && time <= '17:00';
+}
+
 export interface ServiceSubmission {
   id: string;
   referenceCode: string;
