@@ -38,6 +38,19 @@ type OrganizationName =
   | 'ATHLETES'
   | 'IMAGE';
 
+const AVAILABLE_APPOINTMENT_TIMES = Array.from({ length: 37 }, (_, index) => {
+  const totalMinutes = 8 * 60 + index * 15;
+  const hours = Math.floor(totalMinutes / 60);
+  const minutes = totalMinutes % 60;
+  const value = `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}`;
+  const displayHours = hours % 12 || 12;
+  const period = hours < 12 ? 'AM' : 'PM';
+  return {
+    value,
+    label: `${displayHours}:${String(minutes).padStart(2, '0')} ${period}`,
+  };
+});
+
 interface ServicePortalsProps {
   portal: PortalCategory;
   user: UserProfile | null;
@@ -1122,16 +1135,22 @@ export function ServicePortals({
                     <label className="block text-xs font-medium text-stone-700 mb-1.5">
                       Preferred Time
                     </label>
-                    <input
-                      type="time"
-                      min="08:00"
-                      max="17:00"
-                      step={900}
+                    <select
+                      required
                       value={preferredTime}
                       onChange={(e) => setPreferredTime(e.target.value)}
-                      className="w-full px-3 py-2 text-sm font-mono border border-stone-300 rounded-lg focus:outline-none focus:border-emerald-900"
-                    />
-                    <p className="mt-1 text-xs text-stone-500">Available daily from 8:00 AM to 5:00 PM.</p>
+                      className="w-full px-3 py-2 text-sm border border-stone-300 rounded-lg bg-white focus:outline-none focus:border-emerald-900"
+                    >
+                      <option value="" disabled>
+                        Select an available time
+                      </option>
+                      {AVAILABLE_APPOINTMENT_TIMES.map((time) => (
+                        <option key={time.value} value={time.value}>
+                          {time.label}
+                        </option>
+                      ))}
+                    </select>
+                    <p className="mt-1 text-xs text-stone-500">Available every day from 8:00 AM to 5:00 PM.</p>
                   </div>
                 </div>
 

@@ -539,9 +539,13 @@ async function startServer() {
       typeof applicantName !== 'string' ||
       !applicantName.trim() ||
       typeof applicantEmail !== 'string' ||
-      !applicantEmail.trim()
+      !applicantEmail.trim() ||
+      typeof preferredTime !== 'string' ||
+      !preferredTime.trim()
     ) {
-      res.status(400).json({ error: 'Service name, applicant name, and email are required.' });
+      res.status(400).json({
+        error: 'Service name, applicant name, email, and an available appointment time are required.',
+      });
       return;
     }
 
@@ -552,9 +556,8 @@ async function startServer() {
       });
       return;
     }
-    const normalizedPreferredTime =
-      typeof preferredTime === 'string' ? preferredTime.trim() : '';
-    if (normalizedPreferredTime && !isAvailableAppointmentTime(normalizedPreferredTime)) {
+    const normalizedPreferredTime = preferredTime.trim();
+    if (!isAvailableAppointmentTime(normalizedPreferredTime)) {
       res.status(400).json({
         error: 'Choose an appointment time between 8:00 AM and 5:00 PM.',
       });
