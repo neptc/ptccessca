@@ -57,10 +57,13 @@ export function canManageAnnouncementCategory(
   category: string
 ): boolean {
   if (role === 'super_admin') return true;
+  const normalizedDepartment = department.trim().toLowerCase();
   return (
     role === 'admin' &&
-    department !== 'All' &&
-    ANNOUNCEMENT_CATEGORY_DEPARTMENTS[category]?.includes(department) === true
+    normalizedDepartment !== 'all' &&
+    (ANNOUNCEMENT_CATEGORY_DEPARTMENTS[category] ?? []).some(
+      (assignedDepartment) => assignedDepartment.toLowerCase() === normalizedDepartment
+    )
   );
 }
 

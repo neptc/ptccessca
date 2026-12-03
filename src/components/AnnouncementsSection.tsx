@@ -209,6 +209,12 @@ export function AnnouncementsSection({
         )}
       </div>
 
+      {user?.role === 'admin' && !canManage && (
+        <p className="mt-4 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950" role="alert">
+          No announcement category is assigned to this Admin account (department: {user.department}). Ask the Super Admin to assign a department.
+        </p>
+      )}
+
       {composerOpen && canManage && (
         <form
           onSubmit={handlePublish}
