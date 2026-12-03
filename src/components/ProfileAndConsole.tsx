@@ -1,6 +1,6 @@
-import { useEffect, useState, type ChangeEvent, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import { Eye, EyeOff, ImagePlus, KeyRound, LogOut, Trash2 } from 'lucide-react';
-import { api } from '../lib/api';
+import { api, LIVE_REFRESH_INTERVAL_MS } from '../lib/api';
 import { DEFAULT_MISSION_TEXT, DEFAULT_VISION_TEXT } from '../lib/siteDefaults';
 import {
   ADMIN_DEPARTMENTS,
@@ -63,6 +63,7 @@ export function ProfileAndConsole({
   const [loadingQueue, setLoadingQueue] = useState(false);
   const [deptFilter, setDeptFilter] = useState<string>('All');
   const [editingNotes, setEditingNotes] = useState<Record<string, string>>({});
+  const dirtyAppointmentNotesRef = useRef(new Set<string>());
   const [statusEmailMessages, setStatusEmailMessages] = useState<Record<string, EmailNotificationResult>>({});
 
   // Super Admin Users state
@@ -140,7 +141,10 @@ export function ProfileAndConsole({
     };
 
     void checkInvite();
-    const intervalId = window.setInterval(() => void checkInvite(), 3000);
+    const intervalId = window.setInterval(
+      () => void checkInvite(),
+      LIVE_REFRESH_INTERVAL_MS
+    );
     return () => {
       active = false;
       window.clearInterval(intervalId);
@@ -148,31 +152,83 @@ export function ProfileAndConsole({
   }, [registrationInviteUrl, token]);
 
   useEffect(() => {
-    if (consoleTab === 'queue') {
-      setLoadingQueue(true);
-      api
-        .listAppointments(token)
-        .then((res) => {
-          setAppointments(res.appointments);
-          const notesMap: Record<string, string> = {};
-          for (const a of res.appointments) {
-            notesMap[a.id] = a.adminNotes;
+    if (consoleTab !== 'queue') return;
+
+    let active = true;
+    let inFlight = false;
+    let initialLoad = true;
+    async function refreshAppointments() {
+      if (inFlight) return;
+      inFlight = true;
+      try {
+        const result = await api.listAppointments(token);
+        if (!active) return;
+        setAppointments(result.appointments);
+        setEditingNotes((current) => {
+          const next = { ...current };
+          for (const appointment of result.appointments) {
+            if (!dirtyAppointmentNotesRef.current.has(appointment.id)) {
+              next[appointment.id] = appointment.adminNotes;
+            }
           }
-          setEditingNotes(notesMap);
-        })
-        .catch((err) => setProfileErr((err as Error).message))
-        .finally(() => setLoadingQueue(false));
+          return next;
+        });
+      } catch (error) {
+        if (active) setProfileErr((error as Error).message);
+      } finally {
+        inFlight = false;
+        if (active && initialLoad) {
+          initialLoad = false;
+          setLoadingQueue(false);
+        }
+      }
     }
-    if (consoleTab === 'accounts' && isSuperAdmin) {
-      setLoadingAccounts(true);
-      api
-        .listUsers(token)
-        .then((uRes) => {
-          setAccounts(uRes.users);
-        })
-        .catch((err) => setProfileErr((err as Error).message))
-        .finally(() => setLoadingAccounts(false));
+
+    setLoadingQueue(true);
+    void refreshAppointments();
+    const intervalId = window.setInterval(
+      () => void refreshAppointments(),
+      LIVE_REFRESH_INTERVAL_MS
+    );
+    return () => {
+      active = false;
+      window.clearInterval(intervalId);
+    };
+  }, [consoleTab, token]);
+
+  useEffect(() => {
+    if (consoleTab !== 'accounts' || !isSuperAdmin) return;
+
+    let active = true;
+    let inFlight = false;
+    let initialLoad = true;
+    async function refreshAccounts() {
+      if (inFlight) return;
+      inFlight = true;
+      try {
+        const result = await api.listUsers(token);
+        if (active) setAccounts(result.users);
+      } catch (error) {
+        if (active) setProfileErr((error as Error).message);
+      } finally {
+        inFlight = false;
+        if (active && initialLoad) {
+          initialLoad = false;
+          setLoadingAccounts(false);
+        }
+      }
     }
+
+    setLoadingAccounts(true);
+    void refreshAccounts();
+    const intervalId = window.setInterval(
+      () => void refreshAccounts(),
+      LIVE_REFRESH_INTERVAL_MS
+    );
+    return () => {
+      active = false;
+      window.clearInterval(intervalId);
+    };
   }, [consoleTab, isSuperAdmin, token]);
 
   async function handleAvatarUpload(e: ChangeEvent<HTMLInputElement>) {
@@ -252,6 +308,8 @@ export function ProfileAndConsole({
         adminNotes: editingNotes[id] ?? '',
       });
       setAppointments((prev) => prev.map((a) => (a.id === id ? res.appointment : a)));
+      dirtyAppointmentNotesRef.current.delete(id);
+      setEditingNotes((prev) => ({ ...prev, [id]: res.appointment.adminNotes }));
       const emailNotification = res.emailNotification;
       if (emailNotification) {
         setStatusEmailMessages((prev) => ({ ...prev, [id]: emailNotification }));
@@ -716,9 +774,10 @@ export function ProfileAndConsole({
                         <input
                           type="text"
                           value={editingNotes[apt.id] ?? ''}
-                          onChange={(e) =>
+                          onChange={(e) => {
+                            dirtyAppointmentNotesRef.current.add(apt.id);
                             setEditingNotes((prev) => ({ ...prev, [apt.id]: e.target.value }))
-                          }
+                          }}
                           placeholder="Add office / counselor remarks..."
                           className="flex-1 px-3 py-1.5 text-xs border border-stone-300 rounded-lg"
                         />

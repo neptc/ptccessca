@@ -1,6 +1,6 @@
 import { useEffect, useState, type ChangeEvent, type FormEvent } from 'react';
 import { CheckCircle2, ImagePlus, Plus, Trash2 } from 'lucide-react';
-import { api } from '../lib/api';
+import { api, LIVE_REFRESH_INTERVAL_MS } from '../lib/api';
 import {
   ALUMNI_OPTIONS,
   CLINIC_OPTIONS,
@@ -150,25 +150,73 @@ export function ServicePortals({
   }, [portal, cesscaOffice, selectedOrg, plumageMode]);
 
   useEffect(() => {
-    if (portal === 'cessca' && cesscaOffice === 'Clinic Center') {
-      setLoadingMedicines(true);
-      api
-        .listMedicines()
-        .then((res) => setMedicines(res.medicines))
-        .catch(() => {})
-        .finally(() => setLoadingMedicines(false));
+    if (portal !== 'cessca' || cesscaOffice !== 'Clinic Center') return;
+
+    let active = true;
+    let inFlight = false;
+    let initialLoad = true;
+    async function refreshMedicines() {
+      if (inFlight) return;
+      inFlight = true;
+      try {
+        const result = await api.listMedicines();
+        if (active) setMedicines(result.medicines);
+      } catch (error) {
+        if (active) console.error('Unable to refresh clinic medicines:', error);
+      } finally {
+        inFlight = false;
+        if (active && initialLoad) {
+          initialLoad = false;
+          setLoadingMedicines(false);
+        }
+      }
     }
+
+    setLoadingMedicines(true);
+    void refreshMedicines();
+    const intervalId = window.setInterval(
+      () => void refreshMedicines(),
+      LIVE_REFRESH_INTERVAL_MS
+    );
+    return () => {
+      active = false;
+      window.clearInterval(intervalId);
+    };
   }, [portal, cesscaOffice]);
 
   useEffect(() => {
-    if (portal === 'organizations' && selectedOrg === 'Plumage') {
-      setLoadingPlumage(true);
-      api
-        .listPlumagePosts(token)
-        .then((res) => setPlumagePosts(res.posts))
-        .catch(() => {})
-        .finally(() => setLoadingPlumage(false));
+    if (portal !== 'organizations' || selectedOrg !== 'Plumage') return;
+
+    let active = true;
+    let inFlight = false;
+    let initialLoad = true;
+    async function refreshPlumagePosts() {
+      if (inFlight) return;
+      inFlight = true;
+      try {
+        const result = await api.listPlumagePosts(token);
+        if (active) setPlumagePosts(result.posts);
+      } catch (error) {
+        if (active) console.error('Unable to refresh Plumage posts:', error);
+      } finally {
+        inFlight = false;
+        if (active && initialLoad) {
+          initialLoad = false;
+          setLoadingPlumage(false);
+        }
+      }
     }
+
+    setLoadingPlumage(true);
+    void refreshPlumagePosts();
+    const intervalId = window.setInterval(
+      () => void refreshPlumagePosts(),
+      LIVE_REFRESH_INTERVAL_MS
+    );
+    return () => {
+      active = false;
+      window.clearInterval(intervalId);
+    };
   }, [portal, selectedOrg, token]);
 
   const canManageClinic =

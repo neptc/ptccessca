@@ -11,6 +11,7 @@ import type {
 } from '../types/portal';
 
 export const ANNOUNCEMENTS_PAGE_SIZE = 12;
+export const LIVE_REFRESH_INTERVAL_MS = 3000;
 const MAX_UPLOAD_SIZE = 8 * 1024 * 1024;
 
 function arrayBufferToBase64(buffer: ArrayBuffer): string {
@@ -106,7 +107,7 @@ export const api = {
   listLoginProfiles: () =>
     request<{
       profiles: Array<Pick<UserProfile, 'fullName' | 'role' | 'department'>>;
-    }>('/api/auth/login-profiles'),
+    }>('/api/auth/login-profiles', { cache: 'no-store' }),
 
   getMe: (token: string) => request<{ user: UserProfile }>('/api/auth/me', {}, token),
 
@@ -129,7 +130,8 @@ export const api = {
       body: JSON.stringify(body),
     }, token),
 
-  listUsers: (token: string) => request<{ users: UserProfile[] }>('/api/users', {}, token),
+  listUsers: (token: string) =>
+    request<{ users: UserProfile[] }>('/api/users', { cache: 'no-store' }, token),
 
   createUserAccount: (
     token: string,
@@ -161,7 +163,8 @@ export const api = {
       body: JSON.stringify({ newPassword }),
     }, token),
 
-  getSiteSettings: () => request<{ settings: SiteSettings }>('/api/site'),
+  getSiteSettings: () =>
+    request<{ settings: SiteSettings }>('/api/site', { cache: 'no-store' }),
 
   saveSiteSettings: (
     token: string,
@@ -174,7 +177,8 @@ export const api = {
 
   listAnnouncements: ({ limit, offset }: { limit: number; offset: number }) =>
     request<{ announcements: AnnouncementItem[]; total: number; hasMore: boolean }>(
-      `/api/announcements?limit=${encodeURIComponent(limit)}&offset=${encodeURIComponent(offset)}`
+      `/api/announcements?limit=${encodeURIComponent(limit)}&offset=${encodeURIComponent(offset)}`,
+      { cache: 'no-store' }
     ),
 
   createAnnouncement: (
@@ -202,7 +206,7 @@ export const api = {
     }, token),
 
   listAppointments: (token: string) =>
-    request<{ appointments: ServiceSubmission[] }>('/api/appointments', {}, token),
+    request<{ appointments: ServiceSubmission[] }>('/api/appointments', { cache: 'no-store' }, token),
 
   createAppointment: (
     body: {
@@ -243,7 +247,8 @@ export const api = {
       body: JSON.stringify(body),
     }, token),
 
-  listMedicines: () => request<{ medicines: MedicineItem[] }>('/api/medicines'),
+  listMedicines: () =>
+    request<{ medicines: MedicineItem[] }>('/api/medicines', { cache: 'no-store' }),
 
   createMedicine: (
     token: string,
@@ -277,7 +282,7 @@ export const api = {
     }, token),
 
   listPlumagePosts: (token?: string | null) =>
-    request<{ posts: PlumagePost[] }>('/api/plumage', {}, token),
+    request<{ posts: PlumagePost[] }>('/api/plumage', { cache: 'no-store' }, token),
 
   createPlumagePost: (
     body: {

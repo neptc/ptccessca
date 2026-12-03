@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { X } from 'lucide-react';
-import { api } from '../lib/api';
+import { api, LIVE_REFRESH_INTERVAL_MS } from '../lib/api';
 import type { UserProfile } from '../types/portal';
 
 const ADMIN_LOGIN_SLOTS: Array<{
@@ -57,26 +57,43 @@ export function AuthModal({
   useEffect(() => {
     if (!open || !hasSuperAdmin) return;
     let active = true;
+    let inFlight = false;
+    let initialLoad = true;
     setProfilesLoading(true);
     setProfilesError('');
-    api
-      .listLoginProfiles()
-      .then((result) => {
-        if (active) setProfiles(result.profiles);
-      })
-      .catch((err: unknown) => {
+    async function refreshProfiles() {
+      if (inFlight) return;
+      inFlight = true;
+      try {
+        const result = await api.listLoginProfiles();
+        if (active) {
+          setProfiles(result.profiles);
+          setProfilesError('');
+        }
+      } catch (error) {
         if (active) {
           setProfilesError(
-            err instanceof Error ? err.message : 'Could not load admin profiles.'
+            error instanceof Error ? error.message : 'Could not load admin profiles.'
           );
         }
-      })
-      .finally(() => {
-        if (active) setProfilesLoading(false);
-      });
+      } finally {
+        inFlight = false;
+        if (active && initialLoad) {
+          initialLoad = false;
+          setProfilesLoading(false);
+        }
+      }
+    }
+
+    void refreshProfiles();
+    const intervalId = window.setInterval(
+      () => void refreshProfiles(),
+      LIVE_REFRESH_INTERVAL_MS
+    );
 
     return () => {
       active = false;
+      window.clearInterval(intervalId);
     };
   }, [open, hasSuperAdmin]);
 

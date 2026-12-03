@@ -8,7 +8,11 @@ import { RegistrationPage } from './components/RegistrationPage';
 import { ServicePortals } from './components/ServicePortals';
 import { ServiceTabsBar } from './components/ServiceTabsBar';
 import { TopBar, type MainTab } from './components/TopBar';
-import { ANNOUNCEMENTS_PAGE_SIZE, api } from './lib/api';
+import {
+  ANNOUNCEMENTS_PAGE_SIZE,
+  LIVE_REFRESH_INTERVAL_MS,
+  api,
+} from './lib/api';
 import type {
   AnnouncementItem,
   BootstrapStatus,
@@ -167,6 +171,53 @@ export default function App() {
       active = false;
     };
   }, [session?.token]);
+
+  useEffect(() => {
+    if (isRegistrationPage) return;
+
+    let active = true;
+    let refreshing = false;
+    async function refreshLiveContent() {
+      if (!active || refreshing || document.visibilityState === 'hidden') return;
+      refreshing = true;
+      try {
+        const [announcementResult, siteResult] = await Promise.all([
+          api.listAnnouncements({ limit: ANNOUNCEMENTS_PAGE_SIZE, offset: 0 }),
+          activeTab === 'profile' ? Promise.resolve(null) : api.getSiteSettings(),
+        ]);
+        if (!active) return;
+
+        if (siteResult) setSiteSettings(siteResult.settings);
+        setAnnouncements((current) => {
+          const latestIds = new Set(announcementResult.announcements.map((item) => item.id));
+          const previouslyLoadedOlderItems = current
+            .slice(ANNOUNCEMENTS_PAGE_SIZE)
+            .filter((item) => !latestIds.has(item.id));
+          return [...announcementResult.announcements, ...previouslyLoadedOlderItems];
+        });
+        setHasMoreAnnouncements(announcementResult.hasMore);
+      } catch (error) {
+        if (active) console.error('Unable to refresh live site content:', error);
+      } finally {
+        refreshing = false;
+      }
+    }
+
+    function handleVisibilityChange() {
+      if (document.visibilityState === 'visible') void refreshLiveContent();
+    }
+
+    const intervalId = window.setInterval(
+      () => void refreshLiveContent(),
+      LIVE_REFRESH_INTERVAL_MS
+    );
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => {
+      active = false;
+      window.clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, [activeTab, isRegistrationPage]);
 
   useEffect(() => {
     api.getBootstrapStatus()
