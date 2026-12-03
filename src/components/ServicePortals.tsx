@@ -973,7 +973,7 @@ export function ServicePortals({
                         role="status"
                       >
                         {emailNotification.sent
-                          ? `A confirmation was emailed to ${applicantEmail}.`
+                          ? `Resend accepted the confirmation for delivery to ${applicantEmail}. Check Inbox and Spam.`
                           : emailNotification.message}
                       </p>
                     )}
@@ -1106,18 +1106,20 @@ export function ServicePortals({
                   </div>
                   <div>
                     <label className="block text-xs font-medium text-stone-700 mb-1.5">
-                      Institutional Email Address
+                      Email Address
                     </label>
                     <input
                       type="email"
                       required
-                      pattern=".+@paterostechnologicalcollege[.]edu[.]ph"
-                      title="Use your @paterostechnologicalcollege.edu.ph email address."
+                      maxLength={254}
                       value={applicantEmail}
                       onChange={(e) => setApplicantEmail(e.target.value)}
-                      placeholder="name@paterostechnologicalcollege.edu.ph"
+                      placeholder="you@gmail.com"
                       className="w-full px-3 py-2 text-sm border border-stone-300 rounded-lg focus:outline-none focus:border-emerald-900"
                     />
+                    <p className="mt-1 text-xs text-stone-500">
+                      No account or login is required. We’ll send your confirmation and status updates to this address.
+                    </p>
                   </div>
                 </div>
 

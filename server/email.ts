@@ -31,10 +31,18 @@ async function sendEmail(
 
   try {
     const resend = new Resend(apiKey);
+    const text = [
+      heading,
+      '',
+      ...details.map((detail) => `- ${detail}`),
+      '',
+      'Pateros Technological College · CESSCA',
+    ].join('\n');
     const result = await resend.emails.send({
       from,
       to,
       subject,
+      text,
       html: `<div style="font-family:Arial,sans-serif;line-height:1.6;color:#17211f"><h2>${escapeHtml(heading)}</h2><ul>${details.map((detail) => `<li>${escapeHtml(detail)}</li>`).join('')}</ul><p>Pateros Technological College · CESSCA</p></div>`,
     });
     if (result.error) {
@@ -44,7 +52,10 @@ async function sendEmail(
         message: 'Request saved, but the notification email could not be sent. Check the Resend sender configuration.',
       };
     }
-    return { sent: true, message: 'Email notification sent.' };
+    return {
+      sent: true,
+      message: 'Resend accepted the email for delivery. Inbox placement depends on the recipient mail provider.',
+    };
   } catch (error) {
     console.error('Resend email delivery failed:', error);
     return {
@@ -67,6 +78,25 @@ export function sendRequestConfirmation(
       `Department: ${appointment.department}`,
       `Preferred schedule: ${appointment.preferredDate || 'Not specified'} ${appointment.preferredTime}`,
       `Status: ${appointment.status}`,
+    ]
+  );
+}
+
+export function sendNewRequestNotification(
+  appointment: ServiceSubmission,
+  cesscaEmail: string
+): Promise<EmailNotificationResult> {
+  return sendEmail(
+    cesscaEmail,
+    `New application received: ${appointment.referenceCode}`,
+    'A new service request was submitted',
+    [
+      `Reference: ${appointment.referenceCode}`,
+      `Applicant: ${appointment.applicantName}`,
+      `Applicant email: ${appointment.applicantEmail}`,
+      `Service: ${appointment.serviceName}`,
+      `Department: ${appointment.department}`,
+      `Preferred schedule: ${appointment.preferredDate || 'Not specified'} ${appointment.preferredTime}`,
     ]
   );
 }

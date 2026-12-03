@@ -5,7 +5,11 @@ import { fileURLToPath } from 'url';
 import dotenv from 'dotenv';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { createServer as createViteServer } from 'vite';
-import { sendRequestConfirmation, sendRequestStatusUpdate } from './server/email.ts';
+import {
+  sendNewRequestNotification,
+  sendRequestConfirmation,
+  sendRequestStatusUpdate,
+} from './server/email.ts';
 import {
   hashPassword,
   sanitizeImageUrl,
@@ -19,6 +23,7 @@ import {
   countSuperAdmins,
   createAnnouncement,
   createAppointment,
+  createFirstSuperAdmin,
   createMedicine,
   createPlumagePost,
   createRegistrationInvite,
@@ -31,8 +36,10 @@ import {
   findAnnouncementById,
   findAppointmentById,
   findMediaFile,
+  isRegistrationInviteAvailable,
   findUserById,
   findUserByIdentifier,
+  getSuperAdminEmail,
   getSiteSettings,
   initStorage,
   listAnnouncements,
@@ -140,11 +147,6 @@ export async function createApiApp() {
 
   // One-time Super Admin claim (locks once first CESSCA Super Admin exists)
   app.post('/api/auth/claim-super-admin', async (req, res) => {
-    const superAdminCount = await countSuperAdmins();
-    if (superAdminCount > 0) {
-      res.status(409).json({ error: 'CESSCA Super Admin account is already claimed. Please sign in.' });
-      return;
-    }
     const { fullName, username, email, password, title } = req.body ?? {};
     if (
       typeof fullName !== 'string' ||
@@ -183,7 +185,11 @@ export async function createApiApp() {
       createdAt: new Date().toISOString(),
     };
 
-    await createUser(user);
+    const claimed = await createFirstSuperAdmin(user);
+    if (!claimed) {
+      res.status(409).json({ error: 'CESSCA Super Admin account is already claimed. Please sign in.' });
+      return;
+    }
     const token = signSessionToken(user);
     res.status(201).json({ token, user: toPublicUser(user) });
   });
@@ -215,6 +221,16 @@ export async function createApiApp() {
       return;
     }
     res.status(201).json({ inviteCode, expiresAt });
+  });
+
+  app.get('/api/registration-invites/:inviteCode/status', requireSuperAdmin, async (req, res) => {
+    const inviteCode = String(req.params.inviteCode);
+    if (!/^[A-Za-z0-9_-]{40,50}$/.test(inviteCode)) {
+      res.status(400).json({ error: 'Invalid invitation code.' });
+      return;
+    }
+    const tokenHash = crypto.createHash('sha256').update(inviteCode).digest('hex');
+    res.json({ available: await isRegistrationInviteAvailable(tokenHash) });
   });
 
   app.post('/api/auth/register-invite', async (req, res) => {
@@ -639,10 +655,11 @@ export async function createApiApp() {
     }
 
     const normalizedApplicantEmail = applicantEmail.trim().toLowerCase();
-    if (!/^[^\s@]+@paterostechnologicalcollege\.edu\.ph$/.test(normalizedApplicantEmail)) {
-      res.status(400).json({
-        error: 'Use your @paterostechnologicalcollege.edu.ph institutional email address.',
-      });
+    if (
+      normalizedApplicantEmail.length > 254 ||
+      !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedApplicantEmail)
+    ) {
+      res.status(400).json({ error: 'Enter a valid email address so we can send your request updates.' });
       return;
     }
     const normalizedPreferredTime = preferredTime.trim();
@@ -653,6 +670,7 @@ export async function createApiApp() {
       return;
     }
 
+    const cesscaEmail = await getSuperAdminEmail();
     const validDivision: ServiceSubmission['division'] =
       division === 'CESSCA Services' ||
       division === 'Sports' ||
@@ -686,8 +704,19 @@ export async function createApiApp() {
       createdAt: new Date().toISOString(),
     });
 
-    const emailNotification = await sendRequestConfirmation(created);
-    res.status(201).json({ appointment: created, emailNotification });
+    const [emailNotification, cesscaEmailNotification] = await Promise.all([
+      sendRequestConfirmation(created),
+      cesscaEmail
+        ? sendNewRequestNotification(created, cesscaEmail)
+        : Promise.resolve({
+            sent: false,
+            message: 'Request saved, but no CESSCA Super Admin email is configured.',
+          }),
+    ]);
+    if (!cesscaEmail) {
+      console.error('Unable to notify CESSCA: no Super Admin email is configured.');
+    }
+    res.status(201).json({ appointment: created, emailNotification, cesscaEmailNotification });
   });
 
   app.patch('/api/appointments/:id', requireAdminOrSuper, async (req: AuthedRequest, res) => {

@@ -319,6 +319,13 @@ export async function countSuperAdmins(): Promise<number> {
   return Number(rows[0]?.cnt ?? 0);
 }
 
+export async function getSuperAdminEmail(): Promise<string | null> {
+  const rows = await query(
+    "SELECT email FROM users WHERE role = 'super_admin' ORDER BY created_at ASC LIMIT 1"
+  );
+  return rows.length ? text(rows[0], 'email') : null;
+}
+
 export async function findUserByIdentifier(identifier: string): Promise<StoredUser | null> {
   const normalized = identifier.trim().toLowerCase();
   const rows = await query(
@@ -363,6 +370,46 @@ export async function createUser(user: StoredUser): Promise<StoredUser> {
   return user;
 }
 
+export async function createFirstSuperAdmin(user: StoredUser): Promise<boolean> {
+  const transaction = await getClient().transaction('write');
+  try {
+    const rows = await transaction.execute(
+      "SELECT COUNT(*) AS cnt FROM users WHERE role = 'super_admin'"
+    );
+    if (Number(rows.rows[0]?.cnt ?? 0) > 0) {
+      await transaction.rollback();
+      return false;
+    }
+
+    await transaction.execute({
+      sql: `INSERT INTO users (
+        id, username, email, password_hash, full_name, role, department, title,
+        student_or_employee_id, avatar_url, office_hours, bio, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      args: [
+        user.id,
+        user.username,
+        user.email,
+        user.passwordHash,
+        user.fullName,
+        user.role,
+        user.department,
+        user.title,
+        user.studentOrEmployeeId,
+        user.avatarUrl,
+        user.officeHours,
+        user.bio,
+        user.createdAt,
+      ],
+    });
+    await transaction.commit();
+    return true;
+  } catch (error) {
+    if (!transaction.closed) await transaction.rollback();
+    throw error;
+  }
+}
+
 export async function createRegistrationInvite(invite: RegistrationInvite): Promise<boolean> {
   const transaction = await getClient().transaction('write');
   try {
@@ -399,6 +446,19 @@ export async function createRegistrationInvite(invite: RegistrationInvite): Prom
     if (!transaction.closed) await transaction.rollback();
     throw error;
   }
+}
+
+export async function isRegistrationInviteAvailable(tokenHash: string): Promise<boolean> {
+  const rows = await query(
+    'SELECT expires_at, used_at FROM registration_invites WHERE token_hash = ? LIMIT 1',
+    [tokenHash]
+  );
+  const invite = rows[0];
+  return Boolean(
+    invite &&
+    !invite.used_at &&
+    Date.parse(text(invite, 'expires_at')) > Date.now()
+  );
 }
 
 export async function registerUserWithInvite(

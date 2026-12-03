@@ -27,6 +27,8 @@ export default function App() {
   const [bootstrapStatus, setBootstrapStatus] = useState<BootstrapStatus>({
     hasSuperAdmin: true,
   });
+  const [bootstrapChecked, setBootstrapChecked] = useState(false);
+  const [bootstrapError, setBootstrapError] = useState('');
 
   const [siteSettings, setSiteSettings] = useState<SiteSettings>({
     ptcBannerUrl: '',
@@ -47,13 +49,20 @@ export default function App() {
       : '';
 
   useEffect(() => {
+    api.getBootstrapStatus()
+      .then(setBootstrapStatus)
+      .catch((error: unknown) => {
+        setBootstrapError(
+          error instanceof Error ? error.message : 'Could not check CESSCA account setup.'
+        );
+      })
+      .finally(() => setBootstrapChecked(true));
+
     Promise.all([
-      api.getBootstrapStatus(),
       api.getSiteSettings(),
       api.listAnnouncements({ limit: ANNOUNCEMENTS_PAGE_SIZE, offset: 0 }),
     ])
-      .then(([boot, site, ann]) => {
-        setBootstrapStatus(boot);
+      .then(([site, ann]) => {
         setSiteSettings(site.settings);
         setAnnouncements(ann.announcements);
         setHasMoreAnnouncements(ann.hasMore);
@@ -181,6 +190,9 @@ export default function App() {
 
       <AuthModal
         open={authModalOpen}
+        hasSuperAdmin={bootstrapStatus.hasSuperAdmin}
+        bootstrapLoading={!bootstrapChecked}
+        bootstrapError={bootstrapError}
         onClose={() => setAuthModalOpen(false)}
         onAuthenticated={handleAuthenticated}
       />

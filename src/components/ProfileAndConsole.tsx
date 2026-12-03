@@ -79,6 +79,7 @@ export function ProfileAndConsole({
   const [registrationInviteUrl, setRegistrationInviteUrl] = useState('');
   const [registrationInviteExpiresAt, setRegistrationInviteExpiresAt] = useState('');
   const [registrationInviteError, setRegistrationInviteError] = useState('');
+  const [registrationInviteMessage, setRegistrationInviteMessage] = useState('');
 
   // Site settings state (Super Admin)
   const [bannerCaption, setBannerCaption] = useState(siteSettings.ptcBannerCaption);
@@ -109,6 +110,38 @@ export function ProfileAndConsole({
     setMissionText(siteSettings.missionText || DEFAULT_MISSION_TEXT);
     setVisionText(siteSettings.visionText || DEFAULT_VISION_TEXT);
   }, [siteSettings]);
+
+  useEffect(() => {
+    if (!registrationInviteUrl) return;
+    const inviteCode = registrationInviteUrl.split('#')[1];
+    if (!inviteCode) return;
+
+    let active = true;
+    let checking = false;
+    const checkInvite = async () => {
+      if (checking) return;
+      checking = true;
+      try {
+        const result = await api.isRegistrationInviteAvailable(token, inviteCode);
+        if (active && !result.available) {
+          setRegistrationInviteUrl('');
+          setRegistrationInviteExpiresAt('');
+          setRegistrationInviteMessage('This link was used or expired. Generate a new link when needed.');
+        }
+      } catch (error) {
+        if (active) setRegistrationInviteError((error as Error).message);
+      } finally {
+        checking = false;
+      }
+    };
+
+    void checkInvite();
+    const intervalId = window.setInterval(() => void checkInvite(), 5000);
+    return () => {
+      active = false;
+      window.clearInterval(intervalId);
+    };
+  }, [registrationInviteUrl, token]);
 
   useEffect(() => {
     if (consoleTab === 'queue') {
@@ -234,6 +267,7 @@ export function ProfileAndConsole({
   async function handleCreateRegistrationInvite(e: FormEvent) {
     e.preventDefault();
     setRegistrationInviteError('');
+    setRegistrationInviteMessage('');
     setRegistrationInviteUrl('');
     try {
       const result = await api.createRegistrationInvite(token, {
@@ -707,6 +741,9 @@ export function ProfileAndConsole({
             </div>
             {registrationInviteError && (
               <p className="text-sm text-red-700" role="alert">{registrationInviteError}</p>
+            )}
+            {registrationInviteMessage && (
+              <p className="text-sm text-emerald-800" role="status">{registrationInviteMessage}</p>
             )}
             <button
               type="submit"

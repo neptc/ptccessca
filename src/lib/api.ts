@@ -96,6 +96,13 @@ export const api = {
       body: JSON.stringify(body),
     }, token),
 
+  isRegistrationInviteAvailable: (token: string, inviteCode: string) =>
+    request<{ available: boolean }>(
+      `/api/registration-invites/${encodeURIComponent(inviteCode)}/status`,
+      {},
+      token
+    ),
+
   listLoginProfiles: () =>
     request<{
       profiles: Array<Pick<UserProfile, 'fullName' | 'role' | 'department'>>;
@@ -197,7 +204,11 @@ export const api = {
     },
     token?: string | null
   ) =>
-    request<{ appointment: ServiceSubmission; emailNotification: EmailNotificationResult }>('/api/appointments', {
+    request<{
+      appointment: ServiceSubmission;
+      emailNotification: EmailNotificationResult;
+      cesscaEmailNotification: EmailNotificationResult;
+    }>('/api/appointments', {
       method: 'POST',
       body: JSON.stringify(body),
     }, token),

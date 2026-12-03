@@ -24,17 +24,28 @@ const ADMIN_LOGIN_SLOTS: Array<{
 
 interface AuthModalProps {
   open: boolean;
+  hasSuperAdmin: boolean;
+  bootstrapLoading: boolean;
+  bootstrapError: string;
   onClose: () => void;
   onAuthenticated: (token: string, user: UserProfile) => void;
 }
 
 export function AuthModal({
   open,
+  hasSuperAdmin,
+  bootstrapLoading,
+  bootstrapError,
   onClose,
   onAuthenticated,
 }: AuthModalProps) {
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
+  const [setupFullName, setSetupFullName] = useState('');
+  const [setupUsername, setSetupUsername] = useState('');
+  const [setupEmail, setSetupEmail] = useState('');
+  const [setupPassword, setSetupPassword] = useState('');
+  const [setupPasswordConfirmation, setSetupPasswordConfirmation] = useState('');
   const [error, setError] = useState('');
   const [profiles, setProfiles] = useState<
     Array<Pick<UserProfile, 'fullName' | 'role' | 'department'>>
@@ -44,7 +55,7 @@ export function AuthModal({
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open || !hasSuperAdmin) return;
     let active = true;
     setProfilesLoading(true);
     setProfilesError('');
@@ -67,7 +78,7 @@ export function AuthModal({
     return () => {
       active = false;
     };
-  }, [open]);
+  }, [open, hasSuperAdmin]);
 
   if (!open) return null;
 
@@ -88,12 +99,37 @@ export function AuthModal({
     }
   }
 
+  async function handleCreateSuperAdmin(e: FormEvent) {
+    e.preventDefault();
+    setError('');
+    if (setupPassword !== setupPasswordConfirmation) {
+      setError('The passwords do not match.');
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const result = await api.claimSuperAdmin({
+        fullName: setupFullName,
+        username: setupUsername,
+        email: setupEmail,
+        password: setupPassword,
+      });
+      onAuthenticated(result.token, result.user);
+      onClose();
+    } catch (requestError) {
+      setError((requestError as Error).message);
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-stone-950/50 backdrop-blur-xs p-4"
       role="dialog"
       aria-modal="true"
-      aria-label="Portal login"
+      aria-label="Portal account access"
     >
       <div className="w-full max-w-md max-h-[90vh] overflow-y-auto bg-white border border-stone-200 rounded-xl p-6 sm:p-7">
         <div className="flex justify-end pb-2">
@@ -107,6 +143,95 @@ export function AuthModal({
           </button>
         </div>
 
+        {bootstrapLoading ? (
+          <p className="mt-5 text-sm text-stone-600">Checking CESSCA account setup...</p>
+        ) : bootstrapError ? (
+          <p className="mt-5 text-sm text-red-700" role="alert">
+            Could not check CESSCA account setup: {bootstrapError} Reload the page and try again.
+          </p>
+        ) : !hasSuperAdmin ? (
+          <form onSubmit={handleCreateSuperAdmin} className="mt-5 space-y-4">
+            <div>
+              <h2 className="font-display text-xl font-semibold text-stone-900">
+                Set up the CESSCA account
+              </h2>
+              <p className="mt-1 text-xs text-stone-600">
+                This first account becomes the CESSCA Super Admin. Setup closes after it is created.
+              </p>
+            </div>
+            <label className="block text-xs font-medium text-stone-700">
+              Full name
+              <input
+                autoComplete="name"
+                required
+                maxLength={160}
+                value={setupFullName}
+                onChange={(event) => setSetupFullName(event.target.value)}
+                className="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 text-sm"
+              />
+            </label>
+            <label className="block text-xs font-medium text-stone-700">
+              Username
+              <input
+                autoComplete="username"
+                required
+                maxLength={80}
+                value={setupUsername}
+                onChange={(event) => setSetupUsername(event.target.value)}
+                className="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 text-sm"
+              />
+            </label>
+            <label className="block text-xs font-medium text-stone-700">
+              Email
+              <input
+                type="email"
+                autoComplete="email"
+                required
+                maxLength={160}
+                value={setupEmail}
+                onChange={(event) => setSetupEmail(event.target.value)}
+                className="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 text-sm"
+              />
+            </label>
+            <label className="block text-xs font-medium text-stone-700">
+              Password (minimum 8 characters)
+              <input
+                type="password"
+                autoComplete="new-password"
+                required
+                minLength={8}
+                value={setupPassword}
+                onChange={(event) => setSetupPassword(event.target.value)}
+                className="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 text-sm"
+              />
+            </label>
+            <label className="block text-xs font-medium text-stone-700">
+              Confirm password
+              <input
+                type="password"
+                autoComplete="new-password"
+                required
+                minLength={8}
+                value={setupPasswordConfirmation}
+                onChange={(event) => setSetupPasswordConfirmation(event.target.value)}
+                className="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 text-sm"
+              />
+            </label>
+
+            {error && (
+              <p className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2" role="alert">
+                {error}
+              </p>
+            )}
+            <button
+              type="submit"
+              disabled={submitting}
+              className="w-full py-2.5 px-4 text-sm font-semibold text-white bg-emerald-900 rounded-lg hover:bg-emerald-800 disabled:opacity-50 transition-colors"
+            >
+              {submitting ? 'Creating account...' : 'Create CESSCA account'}
+            </button>
+          </form>
+        ) : (
         <form onSubmit={handleSubmit} className="mt-5 space-y-4">
           <div>
             <label className="block text-xs font-medium text-stone-700 mb-1.5">
@@ -149,7 +274,9 @@ export function AuthModal({
             {submitting ? 'Please wait...' : 'Login'}
           </button>
         </form>
+        )}
 
+        {!bootstrapLoading && !bootstrapError && hasSuperAdmin && (
         <section className="mt-5 border-t border-stone-200 pt-4" aria-label="Administrator profiles">
           <div className="mb-2 flex items-center justify-between gap-3">
             <h3 className="text-sm font-semibold text-stone-900">
@@ -191,6 +318,7 @@ export function AuthModal({
             })}
           </div>
         </section>
+        )}
       </div>
     </div>
   );
