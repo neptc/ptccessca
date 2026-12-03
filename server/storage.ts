@@ -335,6 +335,14 @@ export async function findUserByIdentifier(identifier: string): Promise<StoredUs
   return rows.length ? mapUserRow(rows[0]) : null;
 }
 
+export async function findUserByEmail(email: string): Promise<StoredUser | null> {
+  const rows = await query(
+    'SELECT * FROM users WHERE LOWER(email) = ? LIMIT 1',
+    [email.trim().toLowerCase()]
+  );
+  return rows.length ? mapUserRow(rows[0]) : null;
+}
+
 export async function findUserById(id: string): Promise<StoredUser | null> {
   const rows = await query('SELECT * FROM users WHERE id = ? LIMIT 1', [id]);
   return rows.length ? mapUserRow(rows[0]) : null;

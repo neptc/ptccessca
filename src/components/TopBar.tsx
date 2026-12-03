@@ -25,29 +25,29 @@ export function TopBar({
 }: TopBarProps) {
   return (
     <header className="sticky top-0 z-40 bg-[#0A3933]/95 backdrop-blur-sm border-b border-white/15">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-8">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-2 sm:gap-8">
         <button
           type="button"
           onClick={() => onSelectTab('homepage')}
           aria-label="PTC CESSCA home"
           className="shrink-0 rounded-sm transition-opacity hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
         >
-          <img src={ptcLogo} alt="Pateros Technological College" className="h-12 w-12 object-contain" />
+          <img src={ptcLogo} alt="Pateros Technological College" className="h-10 w-10 sm:h-12 sm:w-12 object-contain" />
         </button>
 
-        <div className="mx-4 min-w-0 flex-1 overflow-hidden">
+        <div className="mx-1 sm:mx-4 min-w-0 flex-1 overflow-hidden">
           <span className="sr-only">Pateros Technological College</span>
           <div className="college-marquee flex w-max" aria-hidden="true">
-            <span className="pr-16 text-lg sm:text-2xl font-semibold tracking-wide text-white">
+            <span className="pr-16 text-base sm:text-2xl font-semibold tracking-wide text-white">
               PATEROS TECHNOLOGICAL COLLEGE
             </span>
-            <span className="pr-16 text-lg sm:text-2xl font-semibold tracking-wide text-white">
+            <span className="pr-16 text-base sm:text-2xl font-semibold tracking-wide text-white">
               PATEROS TECHNOLOGICAL COLLEGE
             </span>
           </div>
         </div>
 
-        <div className="flex items-center gap-3 shrink-0">
+        <div className="flex items-center gap-2 sm:gap-3 shrink-0">
           {user ? (
             <button
               type="button"
@@ -84,7 +84,7 @@ export function TopBar({
             <button
               type="button"
               onClick={onOpenAuth}
-              className="px-4 py-2 text-xs font-semibold text-[#0A3933] bg-white rounded-lg hover:bg-stone-100 transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-2 focus-visible:ring-offset-[#0A3933]"
+              className="px-3 sm:px-4 py-2 text-xs font-semibold text-[#0A3933] bg-white rounded-lg hover:bg-stone-100 transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-2 focus-visible:ring-offset-[#0A3933]"
             >
               Login
             </button>

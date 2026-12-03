@@ -35,6 +35,7 @@ import {
   findAnnouncementById,
   findAppointmentById,
   findMediaFile,
+  findUserByEmail,
   isRegistrationInviteAvailable,
   findUserById,
   findUserByIdentifier,
@@ -370,11 +371,37 @@ export async function createApiApp() {
   // Update own profile (User, Admin, Super Admin)
   app.patch('/api/profile', requireAuth, async (req: AuthedRequest, res) => {
     const current = req.authUser!;
-    const { fullName, title, studentOrEmployeeId, avatarUrl, officeHours, bio, currentPassword, newPassword } =
-      req.body ?? {};
+    const {
+      fullName,
+      email,
+      title,
+      studentOrEmployeeId,
+      avatarUrl,
+      officeHours,
+      bio,
+      currentPassword,
+      newPassword,
+    } = req.body ?? {};
 
     const patch: Partial<StoredUser> = {};
     if (typeof fullName === 'string' && fullName.trim()) patch.fullName = fullName.trim();
+    if (email !== undefined) {
+      if (
+        typeof email !== 'string' ||
+        email.trim().length > 254 ||
+        !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())
+      ) {
+        res.status(400).json({ error: 'Enter a valid email address (maximum 254 characters).' });
+        return;
+      }
+      const normalizedEmail = email.trim().toLowerCase();
+      const existingEmail = await findUserByEmail(normalizedEmail);
+      if (existingEmail && existingEmail.id !== current.id) {
+        res.status(409).json({ error: 'That email address is already associated with another account.' });
+        return;
+      }
+      patch.email = normalizedEmail;
+    }
     if (typeof title === 'string') patch.title = title.trim();
     if (typeof studentOrEmployeeId === 'string') patch.studentOrEmployeeId = studentOrEmployeeId.trim();
     if (typeof officeHours === 'string') patch.officeHours = officeHours.trim();

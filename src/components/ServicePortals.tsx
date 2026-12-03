@@ -462,7 +462,7 @@ export function ServicePortals({
     <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6">
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
         {/* Left Navigation Column */}
-        <aside className="lg:col-span-4 bg-white border border-stone-200 rounded-xl p-5">
+        <aside className="lg:col-span-4 bg-white border border-stone-200 rounded-xl p-4 sm:p-5">
           {portal === 'cessca' && (
             <>
               <p className="text-xs font-medium text-stone-500">Division I</p>
@@ -620,7 +620,7 @@ export function ServicePortals({
         <div className="lg:col-span-8 space-y-6">
           {/* Clinic Medicines Inventory Panel */}
           {portal === 'cessca' && cesscaOffice === 'Clinic Center' && (
-            <div className="bg-white border border-stone-200 rounded-xl p-6">
+            <div className="bg-white border border-stone-200 rounded-xl p-4 sm:p-6">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-4 border-b border-stone-200">
                 <div>
                   <h3 className="font-display text-xl font-semibold text-stone-900">
@@ -740,7 +740,7 @@ export function ServicePortals({
 
           {/* Plumage Switcher */}
           {portal === 'organizations' && selectedOrg === 'Plumage' && (
-            <div className="bg-white border border-stone-200 rounded-xl p-6">
+            <div className="bg-white border border-stone-200 rounded-xl p-4 sm:p-6">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-stone-200">
                 <div>
                   <h3 className="font-display text-2xl font-semibold text-stone-900">
@@ -750,21 +750,23 @@ export function ServicePortals({
                     Official student publication &amp; editorial services.
                   </p>
                 </div>
-                <div className="flex items-center gap-1 p-1 bg-stone-100 rounded-lg">
-                  {(['Report / News', 'Contribution', 'Appointment'] as const).map((tab) => (
-                    <button
-                      key={tab}
-                      type="button"
-                      onClick={() => setPlumageMode(tab)}
-                      className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
-                        plumageMode === tab
-                          ? 'bg-white text-stone-900 border border-stone-200'
-                          : 'text-stone-600 hover:text-stone-900'
-                      }`}
-                    >
-                      {tab}
-                    </button>
-                  ))}
+                <div className="max-w-full overflow-x-auto overscroll-x-contain rounded-lg">
+                  <div className="flex w-max items-center gap-1 rounded-lg bg-stone-100 p-1">
+                    {(['Report / News', 'Contribution', 'Appointment'] as const).map((tab) => (
+                      <button
+                        key={tab}
+                        type="button"
+                        onClick={() => setPlumageMode(tab)}
+                        className={`min-h-11 px-3 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                          plumageMode === tab
+                            ? 'bg-white text-stone-900 border border-stone-200'
+                            : 'text-stone-600 hover:text-stone-900'
+                        }`}
+                      >
+                        {tab}
+                      </button>
+                    ))}
+                  </div>
                 </div>
               </div>
 
@@ -941,7 +943,7 @@ export function ServicePortals({
 
           {/* Unified Service Appointment / Registration Form */}
           {showAppointmentForm && (
-            <div className="bg-white border border-stone-200 rounded-xl p-6">
+            <div className="bg-white border border-stone-200 rounded-xl p-4 sm:p-6">
               <div className="pb-4 border-b border-stone-200">
                 <p className="text-xs font-medium text-stone-500">
                   PTC Service Request &amp; Appointment Scheduler

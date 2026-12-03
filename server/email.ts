@@ -31,6 +31,13 @@ async function sendEmail(
 
   try {
     const resend = new Resend(apiKey);
+    const safeHeading = escapeHtml(heading);
+    const detailRows = details
+      .map(
+        (detail) =>
+          `<tr><td style="padding:7px 0;color:#17211f;font-size:15px;line-height:1.5"><strong>${escapeHtml(detail)}</strong></td></tr>`
+      )
+      .join('');
     const text = [
       heading,
       '',
@@ -43,7 +50,7 @@ async function sendEmail(
       to,
       subject,
       text,
-      html: `<div style="font-family:Arial,sans-serif;line-height:1.6;color:#17211f"><h2>${escapeHtml(heading)}</h2><ul>${details.map((detail) => `<li>${escapeHtml(detail)}</li>`).join('')}</ul><p>Pateros Technological College · CESSCA</p></div>`,
+      html: `<div style="margin:0;padding:24px 12px;background:#f5f5f4;font-family:Arial,Helvetica,sans-serif;color:#17211f"><table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0"><tr><td align="center"><table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="max-width:600px;background:#ffffff;border:1px solid #e7e5e4;border-radius:12px;overflow:hidden"><tr><td style="padding:22px 24px;background:#0A3933;color:#ffffff"><h1 style="margin:0;font-size:21px;line-height:1.35;font-weight:700;color:#ffffff"><strong>${safeHeading}</strong></h1></td></tr><tr><td style="padding:20px 24px"><table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0">${detailRows}</table><p style="margin:20px 0 0;padding-top:14px;border-top:1px solid #e7e5e4;color:#57534e;font-size:13px;line-height:1.5"><strong>Pateros Technological College · CESSCA</strong></p></td></tr></table></td></tr></table></div>`,
     });
     if (result.error) {
       console.error('Resend email delivery failed:', result.error.message);

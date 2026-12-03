@@ -131,7 +131,7 @@ export function AuthModal({
       aria-modal="true"
       aria-label="Portal account access"
     >
-      <div className="w-full max-w-md max-h-[90vh] overflow-y-auto bg-white border border-stone-200 rounded-xl p-6 sm:p-7">
+      <div className="w-full max-w-md max-h-[90vh] overflow-y-auto bg-white border border-stone-200 rounded-xl p-4 sm:p-7">
         <div className="flex justify-end pb-2">
           <button
             type="button"

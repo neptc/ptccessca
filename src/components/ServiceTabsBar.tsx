@@ -44,8 +44,8 @@ export function ServiceTabsBar({
 
   return (
     <section aria-label="Tabs for services" className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pb-6">
-      <div className="overflow-x-auto border-b border-white/20 pb-1">
-        <div className="mx-auto flex w-max min-w-full justify-center items-center gap-2">
+      <div className="overflow-x-auto overscroll-x-contain border-b border-white/20 pb-1">
+        <div className="mx-auto flex w-max min-w-full justify-start sm:justify-center items-center gap-1 sm:gap-2">
           {visibleTabs.map((tab) => {
             const isActive = activeTab === tab.id;
             return (
@@ -53,7 +53,7 @@ export function ServiceTabsBar({
                 key={tab.id}
                 type="button"
                 onClick={() => onSelectTab(tab.id)}
-                className={`px-5 py-3 text-sm sm:text-base font-medium rounded-t-lg border-b-2 transition-colors whitespace-nowrap shrink-0 ${
+                className={`px-3 sm:px-5 py-3 text-xs sm:text-base font-medium rounded-t-lg border-b-2 transition-colors whitespace-nowrap shrink-0 ${
                   isActive
                     ? 'border-white bg-white text-[#0A3933]'
                     : 'border-transparent text-stone-100 hover:text-white hover:bg-white/10'

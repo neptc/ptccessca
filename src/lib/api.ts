@@ -114,6 +114,7 @@ export const api = {
     token: string,
     body: Partial<{
       fullName: string;
+      email: string;
       title: string;
       studentOrEmployeeId: string;
       avatarUrl: string;

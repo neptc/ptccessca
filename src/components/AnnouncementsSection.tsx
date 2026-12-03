@@ -96,7 +96,7 @@ export function AnnouncementsSection({
       type="button"
       onClick={() => slideAnnouncements('previous')}
       aria-label="Show previous announcement"
-      className="inline-flex h-12 w-12 shrink-0 items-center justify-center rounded-full border border-stone-300 bg-white text-stone-700 hover:bg-stone-100 transition-colors"
+      className="hidden sm:inline-flex h-12 w-12 shrink-0 items-center justify-center rounded-full border border-stone-300 bg-white text-stone-700 hover:bg-stone-100 transition-colors"
     >
       <ChevronLeft className="h-5 w-5" />
     </button>
@@ -106,10 +106,30 @@ export function AnnouncementsSection({
       type="button"
       onClick={() => slideAnnouncements('next')}
       aria-label="Show next announcement"
-      className="inline-flex h-12 w-12 shrink-0 items-center justify-center rounded-full border border-stone-300 bg-white text-stone-700 hover:bg-stone-100 transition-colors"
+      className="hidden sm:inline-flex h-12 w-12 shrink-0 items-center justify-center rounded-full border border-stone-300 bg-white text-stone-700 hover:bg-stone-100 transition-colors"
     >
       <ChevronRight className="h-5 w-5" />
     </button>
+  );
+  const mobileSlideControls = (
+    <div className="flex justify-center gap-3 sm:hidden">
+      <button
+        type="button"
+        onClick={() => slideAnnouncements('previous')}
+        aria-label="Show previous announcement"
+        className="inline-flex h-11 w-11 items-center justify-center rounded-full border border-stone-300 bg-white text-stone-700 hover:bg-stone-100 transition-colors"
+      >
+        <ChevronLeft className="h-5 w-5" />
+      </button>
+      <button
+        type="button"
+        onClick={() => slideAnnouncements('next')}
+        aria-label="Show next announcement"
+        className="inline-flex h-11 w-11 items-center justify-center rounded-full border border-stone-300 bg-white text-stone-700 hover:bg-stone-100 transition-colors"
+      >
+        <ChevronRight className="h-5 w-5" />
+      </button>
+    </div>
   );
 
   async function handleImageUpload(e: ChangeEvent<HTMLInputElement>) {
@@ -322,11 +342,11 @@ export function AnnouncementsSection({
       )}
 
       {loading ? (
-        <div className="mt-6 flex items-center gap-3">
+        <div className="mt-6 flex flex-col gap-3 sm:flex-row sm:items-center">
           {previousSlideButton}
           <div
             ref={announcementsTrackRef}
-            className="min-w-0 flex-1 flex snap-x snap-mandatory gap-6 overflow-x-auto scroll-smooth pb-2"
+            className="min-w-0 w-full flex-1 flex snap-x snap-mandatory gap-6 overflow-x-auto scroll-smooth pb-2 sm:w-auto"
           >
             {[0, 1, 2].map((slot) => (
               <div
@@ -342,14 +362,15 @@ export function AnnouncementsSection({
               </div>
             ))}
           </div>
+          {mobileSlideControls}
           {nextSlideButton}
         </div>
       ) : announcements.length === 0 ? (
-        <div className="mt-6 flex items-center gap-3">
+        <div className="mt-6 flex flex-col gap-3 sm:flex-row sm:items-center">
           {previousSlideButton}
           <div
             ref={announcementsTrackRef}
-            className="min-w-0 flex-1 flex snap-x snap-mandatory gap-6 overflow-x-auto scroll-smooth pb-2"
+            className="min-w-0 w-full flex-1 flex snap-x snap-mandatory gap-6 overflow-x-auto scroll-smooth pb-2 sm:w-auto"
           >
             {[1, 2, 3].map((slot) => (
               <div
@@ -375,14 +396,15 @@ export function AnnouncementsSection({
               </div>
             ))}
           </div>
+          {mobileSlideControls}
           {nextSlideButton}
         </div>
       ) : (
-        <div className="mt-6 flex items-center gap-3">
+        <div className="mt-6 flex flex-col gap-3 sm:flex-row sm:items-center">
           {previousSlideButton}
           <div
             ref={announcementsTrackRef}
-            className="min-w-0 flex-1 flex snap-x snap-mandatory gap-6 overflow-x-auto scroll-smooth pb-2"
+            className="min-w-0 w-full flex-1 flex snap-x snap-mandatory gap-6 overflow-x-auto scroll-smooth pb-2 sm:w-auto"
           >
             {announcements.map((item) => (
               <article
@@ -456,6 +478,7 @@ export function AnnouncementsSection({
               </article>
             ))}
           </div>
+          {mobileSlideControls}
           {nextSlideButton}
         </div>
       )}

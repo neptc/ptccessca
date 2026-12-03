@@ -40,7 +40,7 @@ export function RegistrationPage({ inviteCode, onRegistered }: RegistrationPageP
 
   return (
     <main className="min-h-screen flex items-center justify-center bg-[#0A3933] px-4 py-10">
-      <section className="w-full max-w-lg rounded-xl border border-stone-200 bg-white p-6 text-stone-900 sm:p-8">
+      <section className="w-full max-w-lg rounded-xl border border-stone-200 bg-white p-4 text-stone-900 sm:p-8">
         <p className="text-xs font-semibold uppercase tracking-wide text-emerald-900">
           PTC CESSCA Portal
         </p>

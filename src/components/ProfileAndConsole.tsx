@@ -44,6 +44,7 @@ export function ProfileAndConsole({
 
   // Profile editor state
   const [fullName, setFullName] = useState(user.fullName);
+  const [notificationEmail, setNotificationEmail] = useState(user.email);
   const [title, setTitle] = useState(user.title);
   const [studentOrEmployeeId, setStudentOrEmployeeId] = useState(user.studentOrEmployeeId);
   const [officeHours, setOfficeHours] = useState(user.officeHours);
@@ -54,6 +55,9 @@ export function ProfileAndConsole({
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
   const [profileMsg, setProfileMsg] = useState('');
   const [profileErr, setProfileErr] = useState('');
+  const [emailMsg, setEmailMsg] = useState('');
+  const [emailErr, setEmailErr] = useState('');
+  const [savingEmail, setSavingEmail] = useState(false);
 
   // Appointments state
   const [appointments, setAppointments] = useState<ServiceSubmission[]>([]);
@@ -98,6 +102,7 @@ export function ProfileAndConsole({
 
   useEffect(() => {
     setFullName(user.fullName);
+    setNotificationEmail(user.email);
     setTitle(user.title);
     setStudentOrEmployeeId(user.studentOrEmployeeId);
     setOfficeHours(user.officeHours);
@@ -210,6 +215,34 @@ export function ProfileAndConsole({
       setProfileMsg('Profile updated.');
     } catch (err) {
       setProfileErr((err as Error).message);
+    }
+  }
+
+  async function handleSaveNotificationEmail() {
+    setEmailMsg('');
+    setEmailErr('');
+    const normalizedEmail = notificationEmail.trim().toLowerCase();
+    if (
+      normalizedEmail.length > 254 ||
+      !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)
+    ) {
+      setEmailErr('Enter a valid email address (maximum 254 characters).');
+      return;
+    }
+
+    setSavingEmail(true);
+    try {
+      const res = await api.updateProfile(token, { email: normalizedEmail });
+      onProfileUpdated(res.user);
+      setNotificationEmail(res.user.email);
+      setAccounts((previous) =>
+        previous.map((account) => (account.id === res.user.id ? res.user : account))
+      );
+      setEmailMsg('Notification and login email updated.');
+    } catch (err) {
+      setEmailErr((err as Error).message);
+    } finally {
+      setSavingEmail(false);
     }
   }
 
@@ -328,8 +361,8 @@ export function ProfileAndConsole({
   return (
     <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
       {/* Identity Header Banner */}
-      <div className="bg-white border border-stone-200 rounded-xl p-6 flex flex-col md:flex-row md:items-center justify-between gap-6">
-        <div className="flex items-center gap-4">
+      <div className="bg-white border border-stone-200 rounded-xl p-4 sm:p-6 flex flex-col md:flex-row md:items-center justify-between gap-6">
+        <div className="flex min-w-0 items-center gap-4">
           {avatarUrl ? (
             <img
               src={avatarUrl}
@@ -342,11 +375,11 @@ export function ProfileAndConsole({
               {user.fullName.charAt(0).toUpperCase()}
             </div>
           )}
-          <div>
-            <p className="text-xs font-medium text-stone-500">
-              {roleLabel} · {user.email}
+          <div className="min-w-0">
+            <p className="break-words text-xs font-medium text-stone-500">
+              {roleLabel} · <span className="break-all">{user.email}</span>
             </p>
-            <h2 className="font-display text-2xl sm:text-3xl font-semibold text-stone-900 mt-0.5">
+            <h2 className="break-words font-display text-2xl sm:text-3xl font-semibold text-stone-900 mt-0.5">
               {user.fullName}
             </h2>
             <p className="text-xs text-stone-600 mt-1">
@@ -357,55 +390,57 @@ export function ProfileAndConsole({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <div className="flex items-center gap-1 p-1 bg-stone-100 rounded-lg">
-            <button
-              type="button"
-              onClick={() => setConsoleTab('profile')}
-              className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
-                consoleTab === 'profile'
-                  ? 'bg-white text-stone-900 border border-stone-200'
-                  : 'text-stone-600 hover:text-stone-900'
-              }`}
-            >
-              Profile
-            </button>
-            <button
-              type="button"
-              onClick={() => setConsoleTab('queue')}
-              className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
-                consoleTab === 'queue'
-                  ? 'bg-white text-stone-900 border border-stone-200'
-                  : 'text-stone-600 hover:text-stone-900'
-              }`}
-            >
-              {isAdminOrSuper ? 'Service Queue' : 'My Appointments'}
-            </button>
-            {isSuperAdmin && (
-              <>
-                <button
-                  type="button"
-                  onClick={() => setConsoleTab('accounts')}
-                  className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
-                    consoleTab === 'accounts'
-                      ? 'bg-white text-stone-900 border border-stone-200'
-                      : 'text-stone-600 hover:text-stone-900'
-                  }`}
-                >
-                  Accounts &amp; Invitations
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setConsoleTab('site')}
-                  className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
-                    consoleTab === 'site'
-                      ? 'bg-white text-stone-900 border border-stone-200'
-                      : 'text-stone-600 hover:text-stone-900'
-                  }`}
-                >
-                  PTC Media &amp; Charter
-                </button>
-              </>
-            )}
+          <div className="max-w-full overflow-x-auto overscroll-x-contain rounded-lg">
+            <div className="flex w-max items-center gap-1 rounded-lg bg-stone-100 p-1">
+              <button
+                type="button"
+                onClick={() => setConsoleTab('profile')}
+                className={`min-h-11 px-3 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                  consoleTab === 'profile'
+                    ? 'bg-white text-stone-900 border border-stone-200'
+                    : 'text-stone-600 hover:text-stone-900'
+                }`}
+              >
+                Profile
+              </button>
+              <button
+                type="button"
+                onClick={() => setConsoleTab('queue')}
+                className={`min-h-11 px-3 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                  consoleTab === 'queue'
+                    ? 'bg-white text-stone-900 border border-stone-200'
+                    : 'text-stone-600 hover:text-stone-900'
+                }`}
+              >
+                {isAdminOrSuper ? 'Service Queue' : 'My Appointments'}
+              </button>
+              {isSuperAdmin && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setConsoleTab('accounts')}
+                    className={`min-h-11 px-3 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                      consoleTab === 'accounts'
+                        ? 'bg-white text-stone-900 border border-stone-200'
+                        : 'text-stone-600 hover:text-stone-900'
+                    }`}
+                  >
+                    Accounts &amp; Invitations
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConsoleTab('site')}
+                    className={`min-h-11 px-3 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                      consoleTab === 'site'
+                        ? 'bg-white text-stone-900 border border-stone-200'
+                        : 'text-stone-600 hover:text-stone-900'
+                    }`}
+                  >
+                    PTC Media &amp; Charter
+                  </button>
+                </>
+              )}
+            </div>
           </div>
 
           <button
@@ -423,7 +458,7 @@ export function ProfileAndConsole({
       {consoleTab === 'profile' && (
         <form
           onSubmit={handleSaveProfile}
-          className="bg-white border border-stone-200 rounded-xl p-6 space-y-5"
+          className="bg-white border border-stone-200 rounded-xl p-4 sm:p-6 space-y-5"
         >
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-stone-200">
             <div>
@@ -497,6 +532,39 @@ export function ProfileAndConsole({
             </div>
           </div>
 
+          <div className="rounded-lg border border-stone-200 bg-stone-50 p-4">
+            <label className="block text-xs font-medium text-stone-700 mb-1.5" htmlFor="notification-email">
+              Notification and login email
+            </label>
+            <p className="mb-3 text-xs text-stone-500">
+              {isSuperAdmin
+                ? 'New request alerts and account login use this email address.'
+                : 'Use this email address to sign in. New request alerts go to the CESSCA Super Admin.'}
+            </p>
+            <div className="flex flex-col gap-3 sm:flex-row">
+              <input
+                id="notification-email"
+                type="email"
+                required
+                maxLength={254}
+                autoComplete="email"
+                value={notificationEmail}
+                onChange={(event) => setNotificationEmail(event.target.value)}
+                className="min-w-0 flex-1 rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm"
+              />
+              <button
+                type="button"
+                onClick={() => void handleSaveNotificationEmail()}
+                disabled={savingEmail || notificationEmail.trim().toLowerCase() === user.email.toLowerCase()}
+                className="min-h-11 rounded-lg bg-emerald-900 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {savingEmail ? 'Saving email...' : 'Save Notification Email'}
+              </button>
+            </div>
+            {emailMsg && <p className="mt-2 text-xs font-medium text-emerald-900" role="status">{emailMsg}</p>}
+            {emailErr && <p className="mt-2 text-xs text-red-700" role="alert">{emailErr}</p>}
+          </div>
+
           <div>
             <label className="block text-xs font-medium text-stone-700 mb-1.5">
               Bio / Office Note
@@ -550,7 +618,7 @@ export function ProfileAndConsole({
 
       {/* Tab 2: Appointments & Submissions Queue */}
       {consoleTab === 'queue' && (
-        <div className="bg-white border border-stone-200 rounded-xl p-6 space-y-4">
+        <div className="bg-white border border-stone-200 rounded-xl p-4 sm:p-6 space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-stone-200">
             <div>
               <h3 className="font-display text-xl font-semibold text-stone-900">
@@ -770,7 +838,7 @@ export function ProfileAndConsole({
           </form>
           <form
             onSubmit={handleCreateAccount}
-            className="bg-white border border-stone-200 rounded-xl p-6 space-y-4"
+            className="bg-white border border-stone-200 rounded-xl p-4 sm:p-6 space-y-4"
           >
             <div className="pb-4 border-b border-stone-200">
               <h3 className="font-display text-xl font-semibold text-stone-900">
@@ -914,7 +982,7 @@ export function ProfileAndConsole({
             </div>
           </form>
 
-          <div className="bg-white border border-stone-200 rounded-xl p-6">
+          <div className="bg-white border border-stone-200 rounded-xl p-4 sm:p-6">
             <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2 mb-4">
               <div>
                 <h3 className="font-display text-xl font-semibold text-stone-900">
@@ -979,7 +1047,7 @@ export function ProfileAndConsole({
             )}
           </div>
 
-          <div className="bg-white border border-stone-200 rounded-xl p-6">
+          <div className="bg-white border border-stone-200 rounded-xl p-4 sm:p-6">
             <h3 className="font-display text-xl font-semibold text-stone-900 mb-4">
               Registered Accounts Directory
             </h3>
@@ -1045,7 +1113,7 @@ export function ProfileAndConsole({
       {consoleTab === 'site' && isSuperAdmin && (
         <form
           onSubmit={handleSaveSiteSettings}
-          className="bg-white border border-stone-200 rounded-xl p-6 space-y-5"
+          className="bg-white border border-stone-200 rounded-xl p-4 sm:p-6 space-y-5"
         >
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-stone-200">
             <div>
