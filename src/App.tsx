@@ -234,6 +234,9 @@ export default function App() {
             onAnnouncementCreated={(item) =>
               setAnnouncements((prev) => [item, ...prev])
             }
+            onAnnouncementUpdated={(item) =>
+              setAnnouncements((prev) => prev.map((current) => current.id === item.id ? item : current))
+            }
             onAnnouncementDeleted={(id) =>
               setAnnouncements((prev) => prev.filter((a) => a.id !== id))
             }

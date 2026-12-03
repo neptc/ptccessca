@@ -637,6 +637,17 @@ export async function findAnnouncementById(id: string): Promise<AnnouncementItem
   return rows.length ? mapAnnouncementRow(rows[0]) : null;
 }
 
+export async function updateAnnouncement(item: AnnouncementItem): Promise<boolean> {
+  return (
+    (await execute(
+      `UPDATE announcements
+       SET title = ?, category = ?, summary = ?, body = ?, image_url = ?
+       WHERE id = ?`,
+      [item.title, item.category, item.summary, item.body, item.imageUrl, item.id]
+    )) > 0
+  );
+}
+
 export async function deleteAnnouncement(id: string): Promise<boolean> {
   return (await execute('DELETE FROM announcements WHERE id = ?', [id])) > 0;
 }

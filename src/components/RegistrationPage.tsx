@@ -1,4 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
+import { Eye, EyeOff } from 'lucide-react';
 import { api } from '../lib/api';
 import type { UserProfile } from '../types/portal';
 
@@ -14,6 +15,9 @@ export function RegistrationPage({ inviteCode, onRegistered }: RegistrationPageP
   const [username, setUsername] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [studentOrEmployeeId, setStudentOrEmployeeId] = useState('');
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -52,6 +56,10 @@ export function RegistrationPage({ inviteCode, onRegistered }: RegistrationPageP
   async function handleSubmit(event: FormEvent) {
     event.preventDefault();
     setError('');
+    if (password !== confirmPassword) {
+      setError('Passwords do not match.');
+      return;
+    }
     setSubmitting(true);
     try {
       const result = await api.registerWithInvite({
@@ -141,15 +149,51 @@ export function RegistrationPage({ inviteCode, onRegistered }: RegistrationPageP
             </label>
             <label className="block text-sm font-medium text-stone-700">
               Password (minimum 8 characters)
-              <input
-                type="password"
-                autoComplete="new-password"
-                required
-                minLength={8}
-                value={password}
-                onChange={(event) => setPassword(event.target.value)}
-                className="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 text-sm"
-              />
+              <span className="relative mt-1 block">
+                <input
+                  type={showPassword ? 'text' : 'password'}
+                  autoComplete="new-password"
+                  required
+                  minLength={8}
+                  value={password}
+                  onChange={(event) => setPassword(event.target.value)}
+                  className="w-full rounded-lg border border-stone-300 px-3 py-2 pr-12 text-sm"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((visible) => !visible)}
+                  aria-label={showPassword ? 'Hide password' : 'Show password'}
+                  aria-pressed={showPassword}
+                  className="absolute inset-y-0 right-1 inline-flex w-10 items-center justify-center rounded-md text-stone-500 hover:bg-stone-100 hover:text-stone-900"
+                >
+                  {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                </button>
+              </span>
+            </label>
+            <label className="block text-sm font-medium text-stone-700">
+              Confirm password
+              <span className="relative mt-1 block">
+                <input
+                  type={showConfirmPassword ? 'text' : 'password'}
+                  autoComplete="new-password"
+                  required
+                  minLength={8}
+                  value={confirmPassword}
+                  onChange={(event) => setConfirmPassword(event.target.value)}
+                  className="w-full rounded-lg border border-stone-300 px-3 py-2 pr-12 text-sm"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowConfirmPassword((visible) => !visible)}
+                  aria-label={showConfirmPassword ? 'Hide confirmation password' : 'Show confirmation password'}
+                  aria-pressed={showConfirmPassword}
+                  className="absolute inset-y-0 right-1 inline-flex w-10 items-center justify-center rounded-md text-stone-500 hover:bg-stone-100 hover:text-stone-900"
+                >
+                  {showConfirmPassword
+                    ? <EyeOff className="h-4 w-4" />
+                    : <Eye className="h-4 w-4" />}
+                </button>
+              </span>
             </label>
             {error && (
               <p className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800" role="alert">

@@ -52,12 +52,14 @@ import {
   MEDIA_CHUNK_SIZE,
   saveMediaUploadChunk,
   updateAppointmentStatus,
+  updateAnnouncement,
   updateMedicine,
   updatePlumagePostStatus,
   updateUser,
 } from './server/storage.ts';
 import {
   ADMIN_DEPARTMENTS,
+  type AnnouncementItem,
   type AdminDepartment,
   type AppointmentStatus,
   type PlumagePost,
@@ -520,6 +522,31 @@ export async function createApiApp() {
     res.json({ deleted: true });
   });
 
+  app.patch('/api/users/:id/password', requireSuperAdmin, async (req: AuthedRequest, res) => {
+    const target = await findUserById(String(req.params.id));
+    if (!target) {
+      res.status(404).json({ error: 'User not found.' });
+      return;
+    }
+    if (target.role === 'super_admin') {
+      res.status(403).json({ error: 'Super Admin passwords must be changed from that account’s profile.' });
+      return;
+    }
+
+    const { newPassword } = req.body ?? {};
+    if (typeof newPassword !== 'string' || newPassword.length < 8) {
+      res.status(400).json({ error: 'New password must be at least 8 characters.' });
+      return;
+    }
+
+    const updated = await updateUser(target.id, { passwordHash: hashPassword(newPassword) });
+    if (!updated) {
+      res.status(404).json({ error: 'User not found.' });
+      return;
+    }
+    res.json({ updated: true });
+  });
+
   // Site Settings (PTC Banner Picture, Mission, Vision)
   app.get('/api/site', async (_req, res) => {
     const settings = await getSiteSettings();
@@ -598,6 +625,60 @@ export async function createApiApp() {
       publishedAt: new Date().toISOString(),
     });
     res.status(201).json({ announcement: item });
+  });
+
+  app.patch('/api/announcements/:id', requireAdminOrSuper, async (req: AuthedRequest, res) => {
+    const existing = await findAnnouncementById(String(req.params.id));
+    if (!existing) {
+      res.status(404).json({ error: 'Announcement not found.' });
+      return;
+    }
+
+    const { title, category, summary, body, imageUrl } = req.body ?? {};
+    if (
+      typeof title !== 'string' ||
+      !title.trim() ||
+      typeof summary !== 'string' ||
+      !summary.trim()
+    ) {
+      res.status(400).json({ error: 'Title and summary are required.' });
+      return;
+    }
+
+    const resolvedCategory =
+      typeof category === 'string' && category.trim() ? category.trim() : existing.category;
+    if (
+      !canManageAnnouncementCategory(
+        req.authUser!.role,
+        req.authUser!.department,
+        existing.category
+      ) ||
+      !canManageAnnouncementCategory(
+        req.authUser!.role,
+        req.authUser!.department,
+        resolvedCategory
+      )
+    ) {
+      res.status(403).json({ error: 'You can only edit announcements for your assigned category.' });
+      return;
+    }
+
+    const updated: AnnouncementItem = {
+      ...existing,
+      title: title.trim(),
+      category: resolvedCategory,
+      summary: summary.trim(),
+      body: typeof body === 'string' ? body.trim() : summary.trim(),
+      imageUrl:
+        typeof imageUrl === 'string' && imageUrl.trim()
+          ? sanitizeImageUrl(imageUrl)
+          : '',
+    };
+    if (!(await updateAnnouncement(updated))) {
+      res.status(404).json({ error: 'Announcement not found.' });
+      return;
+    }
+    res.json({ announcement: updated });
   });
 
   app.delete('/api/announcements/:id', requireAdminOrSuper, async (req: AuthedRequest, res) => {

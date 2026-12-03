@@ -1,5 +1,5 @@
 import { useEffect, useState, type ChangeEvent, type FormEvent } from 'react';
-import { ImagePlus, LogOut, Trash2 } from 'lucide-react';
+import { Eye, EyeOff, ImagePlus, KeyRound, LogOut, Trash2 } from 'lucide-react';
 import { api } from '../lib/api';
 import { DEFAULT_MISSION_TEXT, DEFAULT_VISION_TEXT } from '../lib/siteDefaults';
 import {
@@ -69,6 +69,14 @@ export function ProfileAndConsole({
   const [accounts, setAccounts] = useState<UserProfile[]>([]);
   const [loadingAccounts, setLoadingAccounts] = useState(false);
   const [acctError, setAcctError] = useState('');
+  const [acctMessage, setAcctMessage] = useState('');
+  const [passwordResetAccount, setPasswordResetAccount] = useState<UserProfile | null>(null);
+  const [resetPassword, setResetPassword] = useState('');
+  const [confirmResetPassword, setConfirmResetPassword] = useState('');
+  const [showResetPassword, setShowResetPassword] = useState(false);
+  const [showConfirmResetPassword, setShowConfirmResetPassword] = useState(false);
+  const [resetPasswordError, setResetPasswordError] = useState('');
+  const [resetPasswordSaving, setResetPasswordSaving] = useState(false);
   const [inviteRole, setInviteRole] = useState<'admin' | 'user'>('admin');
   const [inviteDepartment, setInviteDepartment] = useState<AdminDepartment>('Guidance');
   const [registrationInviteUrl, setRegistrationInviteUrl] = useState('');
@@ -260,6 +268,33 @@ export function ProfileAndConsole({
       setAccounts((prev) => prev.filter((a) => a.id !== id));
     } catch (err) {
       setAcctError((err as Error).message);
+    }
+  }
+
+  async function handleResetAccountPassword(event: FormEvent) {
+    event.preventDefault();
+    if (!passwordResetAccount) return;
+    setResetPasswordError('');
+    if (resetPassword.length < 8) {
+      setResetPasswordError('Password must be at least 8 characters.');
+      return;
+    }
+    if (resetPassword !== confirmResetPassword) {
+      setResetPasswordError('Passwords do not match.');
+      return;
+    }
+
+    setResetPasswordSaving(true);
+    try {
+      await api.resetUserPassword(token, passwordResetAccount.id, resetPassword);
+      setAcctMessage(`Password updated for ${passwordResetAccount.fullName}.`);
+      setPasswordResetAccount(null);
+      setResetPassword('');
+      setConfirmResetPassword('');
+    } catch (err) {
+      setResetPasswordError((err as Error).message);
+    } finally {
+      setResetPasswordSaving(false);
     }
   }
 
@@ -737,6 +772,11 @@ export function ProfileAndConsole({
               {acctError}
             </p>
           )}
+          {acctMessage && (
+            <p className="text-sm text-emerald-800" role="status">
+              {acctMessage}
+            </p>
+          )}
           <form
             onSubmit={handleCreateRegistrationInvite}
             className="rounded-xl border border-emerald-200 bg-emerald-50 p-6 space-y-4"
@@ -909,16 +949,38 @@ export function ProfileAndConsole({
                         </td>
                         <td className="py-2.5 pr-4 text-xs text-stone-700">{acct.department}</td>
                         <td className="py-2.5 text-right">
-                          {acct.id !== user.id && (
-                            <button
-                              type="button"
-                              onClick={() => handleDeleteAccount(acct.id)}
-                              aria-label={`Delete ${acct.fullName}`}
-                              className="p-1.5 text-stone-400 hover:text-red-700"
-                            >
-                              <Trash2 className="w-4 h-4" />
-                            </button>
-                          )}
+                          <div className="flex items-center justify-end gap-1">
+                            {acct.role !== 'super_admin' && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setPasswordResetAccount(acct);
+                                  setResetPassword('');
+                                  setConfirmResetPassword('');
+                                  setResetPasswordError('');
+                                  setAcctMessage('');
+                                  setShowResetPassword(false);
+                                  setShowConfirmResetPassword(false);
+                                }}
+                                aria-label={`Change password for ${acct.fullName}`}
+                                title="Change password"
+                                className="inline-flex h-10 w-10 items-center justify-center rounded-lg text-stone-500 hover:bg-stone-100 hover:text-emerald-900"
+                              >
+                                <KeyRound className="w-4 h-4" />
+                              </button>
+                            )}
+                            {acct.id !== user.id && (
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteAccount(acct.id)}
+                                aria-label={`Delete ${acct.fullName}`}
+                                title="Delete account"
+                                className="inline-flex h-10 w-10 items-center justify-center rounded-lg text-stone-400 hover:bg-red-50 hover:text-red-700"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            )}
+                          </div>
                         </td>
                       </tr>
                     ))}
@@ -931,6 +993,102 @@ export function ProfileAndConsole({
           <p className="text-xs text-stone-500">
             Account records and uploaded media are stored in Turso Cloud.
           </p>
+
+          {passwordResetAccount && (
+            <div
+              className="fixed inset-0 z-50 flex items-center justify-center bg-stone-950/50 p-4 backdrop-blur-xs"
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="reset-account-password-title"
+            >
+              <form
+                onSubmit={handleResetAccountPassword}
+                className="w-full max-w-md space-y-4 rounded-xl border border-stone-200 bg-white p-5 text-stone-900 sm:p-6"
+              >
+                <div>
+                  <h3 id="reset-account-password-title" className="font-display text-xl font-semibold">
+                    Change account password
+                  </h3>
+                  <p className="mt-1 break-words text-sm text-stone-600">
+                    Set a new password for {passwordResetAccount.fullName}.
+                  </p>
+                </div>
+
+                <label className="block text-sm font-medium text-stone-700">
+                  New password (minimum 8 characters)
+                  <span className="relative mt-1 block">
+                    <input
+                      type={showResetPassword ? 'text' : 'password'}
+                      autoComplete="new-password"
+                      required
+                      minLength={8}
+                      value={resetPassword}
+                      onChange={(event) => setResetPassword(event.target.value)}
+                      className="w-full rounded-lg border border-stone-300 px-3 py-2 pr-12 text-sm"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowResetPassword((visible) => !visible)}
+                      aria-label={showResetPassword ? 'Hide new password' : 'Show new password'}
+                      aria-pressed={showResetPassword}
+                      className="absolute inset-y-0 right-1 inline-flex w-10 items-center justify-center rounded-md text-stone-500 hover:bg-stone-100 hover:text-stone-900"
+                    >
+                      {showResetPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                    </button>
+                  </span>
+                </label>
+
+                <label className="block text-sm font-medium text-stone-700">
+                  Confirm new password
+                  <span className="relative mt-1 block">
+                    <input
+                      type={showConfirmResetPassword ? 'text' : 'password'}
+                      autoComplete="new-password"
+                      required
+                      minLength={8}
+                      value={confirmResetPassword}
+                      onChange={(event) => setConfirmResetPassword(event.target.value)}
+                      className="w-full rounded-lg border border-stone-300 px-3 py-2 pr-12 text-sm"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowConfirmResetPassword((visible) => !visible)}
+                      aria-label={showConfirmResetPassword ? 'Hide confirmation password' : 'Show confirmation password'}
+                      aria-pressed={showConfirmResetPassword}
+                      className="absolute inset-y-0 right-1 inline-flex w-10 items-center justify-center rounded-md text-stone-500 hover:bg-stone-100 hover:text-stone-900"
+                    >
+                      {showConfirmResetPassword
+                        ? <EyeOff className="h-4 w-4" />
+                        : <Eye className="h-4 w-4" />}
+                    </button>
+                  </span>
+                </label>
+
+                {resetPasswordError && (
+                  <p className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800" role="alert">
+                    {resetPasswordError}
+                  </p>
+                )}
+                <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+                  <button
+                    type="button"
+                    onClick={() => setPasswordResetAccount(null)}
+                    disabled={resetPasswordSaving}
+                    className="min-h-11 rounded-lg border border-stone-300 px-4 text-sm font-medium text-stone-700 hover:bg-stone-50 disabled:opacity-50"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={resetPasswordSaving}
+                    className="min-h-11 rounded-lg bg-emerald-900 px-4 text-sm font-semibold text-white hover:bg-emerald-800 disabled:opacity-50"
+                  >
+                    {resetPasswordSaving ? 'Saving password...' : 'Save new password'}
+                  </button>
+                </div>
+              </form>
+            </div>
+          )}
         </div>
       )}
 

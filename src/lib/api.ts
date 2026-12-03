@@ -155,6 +155,12 @@ export const api = {
       method: 'DELETE',
     }, token),
 
+  resetUserPassword: (token: string, id: string, newPassword: string) =>
+    request<{ updated: boolean }>(`/api/users/${encodeURIComponent(id)}/password`, {
+      method: 'PATCH',
+      body: JSON.stringify({ newPassword }),
+    }, token),
+
   getSiteSettings: () => request<{ settings: SiteSettings }>('/api/site'),
 
   saveSiteSettings: (
@@ -177,6 +183,16 @@ export const api = {
   ) =>
     request<{ announcement: AnnouncementItem }>('/api/announcements', {
       method: 'POST',
+      body: JSON.stringify(body),
+    }, token),
+
+  updateAnnouncement: (
+    token: string,
+    id: string,
+    body: { title: string; category: string; summary: string; body: string; imageUrl?: string }
+  ) =>
+    request<{ announcement: AnnouncementItem }>(`/api/announcements/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
       body: JSON.stringify(body),
     }, token),
 

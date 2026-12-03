@@ -1,5 +1,14 @@
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
-import { ChevronLeft, ChevronRight, ImagePlus, Plus, Trash2, X } from 'lucide-react';
+import {
+  ChevronLeft,
+  ChevronRight,
+  ImagePlus,
+  MoreVertical,
+  Pencil,
+  Plus,
+  Trash2,
+  X,
+} from 'lucide-react';
 import { api } from '../lib/api';
 import {
   canManageAnnouncementCategory,
@@ -15,6 +24,7 @@ interface AnnouncementsSectionProps {
   token: string | null;
   onLoadMore: (offset: number) => Promise<void>;
   onAnnouncementCreated: (item: AnnouncementItem) => void;
+  onAnnouncementUpdated: (item: AnnouncementItem) => void;
   onAnnouncementDeleted: (id: string) => void;
 }
 
@@ -26,12 +36,16 @@ export function AnnouncementsSection({
   token,
   onLoadMore,
   onAnnouncementCreated,
+  onAnnouncementUpdated,
   onAnnouncementDeleted,
 }: AnnouncementsSectionProps) {
   const announcementsTrackRef = useRef<HTMLDivElement>(null);
+  const composerFormRef = useRef<HTMLFormElement>(null);
   const [selectedNotice, setSelectedNotice] = useState<AnnouncementItem | null>(null);
   const [selectedImage, setSelectedImage] = useState<{ url: string; alt: string } | null>(null);
   const [composerOpen, setComposerOpen] = useState(false);
+  const [editingAnnouncement, setEditingAnnouncement] = useState<AnnouncementItem | null>(null);
+  const [openAnnouncementMenu, setOpenAnnouncementMenu] = useState<string | null>(null);
   const [title, setTitle] = useState('');
   const [category, setCategory] = useState('CESSCA Advisory');
   const [summary, setSummary] = useState('');
@@ -71,6 +85,12 @@ export function AnnouncementsSection({
       setCategory(announcementCategories[0] ?? '');
     }
   }, [announcementCategories, canManage, category]);
+
+  useEffect(() => {
+    if (composerOpen && editingAnnouncement) {
+      composerFormRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  }, [composerOpen, editingAnnouncement]);
 
   function slideAnnouncements(direction: 'previous' | 'next') {
     const track = announcementsTrackRef.current;
@@ -154,19 +174,26 @@ export function AnnouncementsSection({
     setError('');
     setSubmitting(true);
     try {
-      const res = await api.createAnnouncement(token, {
+      const payload = {
         title,
         category,
         summary,
         body: body.trim() || summary,
         imageUrl,
-      });
-      onAnnouncementCreated(res.announcement);
+      };
+      if (editingAnnouncement) {
+        const res = await api.updateAnnouncement(token, editingAnnouncement.id, payload);
+        onAnnouncementUpdated(res.announcement);
+      } else {
+        const res = await api.createAnnouncement(token, payload);
+        onAnnouncementCreated(res.announcement);
+      }
       setTitle('');
       setCategory(announcementCategories[0] ?? 'CESSCA Advisory');
       setSummary('');
       setBody('');
       setImageUrl('');
+      setEditingAnnouncement(null);
       setComposerOpen(false);
     } catch (err) {
       setError((err as Error).message);
@@ -180,17 +207,30 @@ export function AnnouncementsSection({
     try {
       await api.deleteAnnouncement(token, id);
       onAnnouncementDeleted(id);
+      setOpenAnnouncementMenu(null);
       if (selectedNotice?.id === id) setSelectedNotice(null);
     } catch (err) {
       setError((err as Error).message);
     }
   }
 
-  function canDelete(item: AnnouncementItem): boolean {
+  function canManageAnnouncement(item: AnnouncementItem): boolean {
     return Boolean(
       user &&
         canManageAnnouncementCategory(user.role, user.department, item.category)
     );
+  }
+
+  function handleEdit(item: AnnouncementItem) {
+    setEditingAnnouncement(item);
+    setTitle(item.title);
+    setCategory(item.category);
+    setSummary(item.summary);
+    setBody(item.body);
+    setImageUrl(item.imageUrl);
+    setError('');
+    setComposerOpen(true);
+    setOpenAnnouncementMenu(null);
   }
 
   async function handleLoadMore() {
@@ -220,7 +260,14 @@ export function AnnouncementsSection({
         {canManage && (
           <button
             type="button"
-            onClick={() => setComposerOpen((prev) => !prev)}
+            onClick={() => {
+              if (composerOpen) {
+                setComposerOpen(false);
+                setEditingAnnouncement(null);
+              } else {
+                setComposerOpen(true);
+              }
+            }}
             className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-[#0A3933] bg-white rounded-lg hover:bg-stone-100 transition-colors whitespace-nowrap shrink-0"
           >
             <Plus className="w-4 h-4" />
@@ -237,9 +284,27 @@ export function AnnouncementsSection({
 
       {composerOpen && canManage && (
         <form
+          ref={composerFormRef}
           onSubmit={handlePublish}
           className="mt-6 bg-white border border-stone-200 rounded-xl p-6 space-y-4"
         >
+          <div className="flex items-center justify-between gap-3 border-b border-stone-200 pb-4">
+            <h3 className="font-display text-lg font-semibold text-stone-900">
+              {editingAnnouncement ? 'Edit Announcement' : 'Publish Announcement'}
+            </h3>
+            {editingAnnouncement && (
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingAnnouncement(null);
+                  setComposerOpen(false);
+                }}
+                className="min-h-11 rounded-lg border border-stone-300 px-3 text-xs font-medium text-stone-700 hover:bg-stone-50"
+              >
+                Cancel edit
+              </button>
+            )}
+          </div>
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             <div className="md:col-span-2">
               <label className="block text-xs font-medium text-stone-700 mb-1.5">
@@ -333,7 +398,9 @@ export function AnnouncementsSection({
               disabled={submitting || uploading}
               className="px-5 py-2 text-xs font-semibold text-white bg-emerald-900 rounded-lg hover:bg-emerald-800 disabled:opacity-50 transition-colors"
             >
-              {submitting ? 'Publishing...' : 'Post to Homepage'}
+              {submitting
+                ? editingAnnouncement ? 'Saving...' : 'Publishing...'
+                : editingAnnouncement ? 'Save Changes' : 'Post to Homepage'}
             </button>
           </div>
 
@@ -464,15 +531,40 @@ export function AnnouncementsSection({
                   >
                     Read Full Notice
                   </button>
-                  {canDelete(item) && (
-                    <button
-                      type="button"
-                      onClick={() => handleDelete(item.id)}
-                      aria-label={`Delete ${item.title}`}
-                      className="p-1.5 text-stone-400 hover:text-red-700 rounded transition-colors"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
+                  {canManageAnnouncement(item) && (
+                    <div className="flex items-center gap-2">
+                      {openAnnouncementMenu === item.id && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => handleEdit(item)}
+                            className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-stone-300 px-3 text-xs font-medium text-stone-700 hover:bg-stone-50"
+                          >
+                            <Pencil className="h-4 w-4" />
+                            Edit
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleDelete(item.id)}
+                            className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-red-200 px-3 text-xs font-medium text-red-700 hover:bg-red-50"
+                          >
+                            <Trash2 className="h-4 w-4" />
+                            Delete
+                          </button>
+                        </>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setOpenAnnouncementMenu((current) => current === item.id ? null : item.id)
+                        }
+                        aria-label={`Announcement actions for ${item.title}`}
+                        aria-expanded={openAnnouncementMenu === item.id}
+                        className="inline-flex h-11 w-11 items-center justify-center rounded-full text-stone-500 hover:bg-stone-100 hover:text-stone-900"
+                      >
+                        <MoreVertical className="h-5 w-5" />
+                      </button>
+                    </div>
                   )}
                 </div>
               </article>
