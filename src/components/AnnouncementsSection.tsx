@@ -1,25 +1,30 @@
-import { useState, type ChangeEvent, type FormEvent } from 'react';
-import { ImagePlus, Plus, Trash2, X } from 'lucide-react';
+import { useRef, useState, type ChangeEvent, type FormEvent } from 'react';
+import { ChevronLeft, ChevronRight, ImagePlus, Plus, Trash2, X } from 'lucide-react';
 import { api } from '../lib/api';
 import type { AnnouncementItem, UserProfile } from '../types/portal';
 
 interface AnnouncementsSectionProps {
   announcements: AnnouncementItem[];
+  hasMore: boolean;
   loading: boolean;
   user: UserProfile | null;
   token: string | null;
+  onLoadMore: (offset: number) => Promise<void>;
   onAnnouncementCreated: (item: AnnouncementItem) => void;
   onAnnouncementDeleted: (id: string) => void;
 }
 
 export function AnnouncementsSection({
   announcements,
+  hasMore,
   loading,
   user,
   token,
+  onLoadMore,
   onAnnouncementCreated,
   onAnnouncementDeleted,
 }: AnnouncementsSectionProps) {
+  const announcementsTrackRef = useRef<HTMLDivElement>(null);
   const [selectedNotice, setSelectedNotice] = useState<AnnouncementItem | null>(null);
   const [composerOpen, setComposerOpen] = useState(false);
   const [title, setTitle] = useState('');
@@ -29,9 +34,51 @@ export function AnnouncementsSection({
   const [imageUrl, setImageUrl] = useState('');
   const [uploading, setUploading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [loadMoreError, setLoadMoreError] = useState('');
   const [error, setError] = useState('');
 
   const canManage = user?.role === 'super_admin' || user?.role === 'admin';
+
+  function slideAnnouncements(direction: 'previous' | 'next') {
+    const track = announcementsTrackRef.current;
+    if (!track) return;
+
+    const maxScroll = track.scrollWidth - track.clientWidth;
+    const firstCard = track.firstElementChild as HTMLElement | null;
+    const distance = (firstCard?.offsetWidth ?? track.clientWidth) + 24;
+    if (direction === 'previous' && track.scrollLeft <= 1) {
+      track.scrollTo({ left: maxScroll, behavior: 'smooth' });
+      return;
+    }
+    if (direction === 'next' && track.scrollLeft >= maxScroll - 1) {
+      track.scrollTo({ left: 0, behavior: 'smooth' });
+      return;
+    }
+
+    track.scrollBy({ left: direction === 'next' ? distance : -distance, behavior: 'smooth' });
+  }
+
+  const previousSlideButton = (
+    <button
+      type="button"
+      onClick={() => slideAnnouncements('previous')}
+      aria-label="Show previous announcement"
+      className="inline-flex h-12 w-12 shrink-0 items-center justify-center rounded-full border border-stone-300 bg-white text-stone-700 hover:bg-stone-100 transition-colors"
+    >
+      <ChevronLeft className="h-5 w-5" />
+    </button>
+  );
+  const nextSlideButton = (
+    <button
+      type="button"
+      onClick={() => slideAnnouncements('next')}
+      aria-label="Show next announcement"
+      className="inline-flex h-12 w-12 shrink-0 items-center justify-center rounded-full border border-stone-300 bg-white text-stone-700 hover:bg-stone-100 transition-colors"
+    >
+      <ChevronRight className="h-5 w-5" />
+    </button>
+  );
 
   async function handleImageUpload(e: ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
@@ -87,14 +134,26 @@ export function AnnouncementsSection({
     }
   }
 
+  async function handleLoadMore() {
+    setLoadingMore(true);
+    setLoadMoreError('');
+    try {
+      await onLoadMore(announcements.length);
+    } catch (err) {
+      setLoadMoreError(err instanceof Error ? err.message : 'Could not load older announcements.');
+    } finally {
+      setLoadingMore(false);
+    }
+  }
+
   return (
     <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6">
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-6 border-b border-stone-200">
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-6 border-b border-white/20">
         <div>
-          <p className="text-xs font-medium text-stone-500">
+          <p className="text-xs font-medium text-stone-200">
             Official Campus Bulletins
           </p>
-          <h2 className="font-display text-2xl sm:text-3xl font-semibold text-stone-900 mt-1">
+          <h2 className="font-display text-2xl sm:text-3xl font-semibold text-white mt-1">
             Announcements
           </h2>
         </div>
@@ -103,7 +162,7 @@ export function AnnouncementsSection({
           <button
             type="button"
             onClick={() => setComposerOpen((prev) => !prev)}
-            className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-emerald-900 rounded-lg hover:bg-emerald-800 transition-colors whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-[#0A3933] bg-white rounded-lg hover:bg-stone-100 transition-colors whitespace-nowrap shrink-0"
           >
             <Plus className="w-4 h-4" />
             <span>{composerOpen ? 'Close Composer' : 'Publish Announcement'}</span>
@@ -212,113 +271,152 @@ export function AnnouncementsSection({
       )}
 
       {loading ? (
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mt-6">
-          {[0, 1, 2].map((slot) => (
-            <div
-              key={slot}
-              className="h-96 bg-white border border-stone-200 rounded-xl p-5 animate-pulse flex flex-col justify-between"
-            >
-              <div className="h-44 bg-stone-100 rounded-lg" />
-              <div className="space-y-2.5">
-                <div className="h-3 w-1/2 bg-stone-100 rounded" />
-                <div className="h-5 w-4/5 bg-stone-100 rounded" />
-                <div className="h-4 w-full bg-stone-100 rounded" />
+        <div className="mt-6 flex items-center gap-3">
+          {previousSlideButton}
+          <div
+            ref={announcementsTrackRef}
+            className="min-w-0 flex-1 flex snap-x snap-mandatory gap-6 overflow-x-auto scroll-smooth pb-2"
+          >
+            {[0, 1, 2].map((slot) => (
+              <div
+                key={slot}
+                className="h-[420px] w-full shrink-0 snap-start bg-white border border-stone-200 rounded-xl p-6 animate-pulse flex flex-col justify-between sm:w-[calc(50%-0.75rem)]"
+              >
+                <div className="h-52 bg-stone-100 rounded-lg" />
+                <div className="space-y-2.5">
+                  <div className="h-3 w-1/2 bg-stone-100 rounded" />
+                  <div className="h-5 w-4/5 bg-stone-100 rounded" />
+                  <div className="h-4 w-full bg-stone-100 rounded" />
+                </div>
               </div>
-            </div>
-          ))}
+            ))}
+          </div>
+          {nextSlideButton}
         </div>
       ) : announcements.length === 0 ? (
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mt-6">
-          {[1, 2, 3].map((slot) => (
-            <div
-              key={slot}
-              className="min-h-[340px] bg-white border border-stone-200 rounded-xl p-6 flex flex-col justify-between"
-            >
-              <div className="h-40 rounded-lg border border-dashed border-stone-300 bg-stone-50 flex items-center justify-center text-xs text-stone-500">
-                Announcement Image Slot 0{slot}
-              </div>
-              <div className="pt-5">
-                <p className="text-xs text-stone-500 font-mono tabular-nums">
-                  Bulletin 0{slot} · Pending Post
-                </p>
-                <h3 className="font-display text-lg font-semibold text-stone-900 mt-1.5">
-                  No announcements published yet
-                </h3>
-                <p className="text-sm text-stone-600 mt-2 leading-relaxed">
-                  {canManage
-                    ? 'Use "Publish Announcement" above to post official PTC updates and upload images.'
-                    : 'Official CESSCA, Sports, Culture, and Organization notices will appear here once published.'}
-                </p>
-              </div>
-            </div>
-          ))}
-        </div>
-      ) : (
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mt-6">
-          {announcements.map((item) => (
-            <article
-              key={item.id}
-              className="bg-white border border-stone-200 rounded-xl overflow-hidden flex flex-col justify-between"
-            >
-              <div>
-                {item.imageUrl ? (
-                  <div className="aspect-[4/3] bg-stone-100 overflow-hidden border-b border-stone-200">
-                    <img
-                      src={item.imageUrl}
-                      alt={item.title}
-                      referrerPolicy="no-referrer"
-                      className="w-full h-full object-cover"
-                    />
-                  </div>
-                ) : (
-                  <div className="aspect-[4/3] bg-stone-100 border-b border-stone-200 p-6 flex flex-col justify-between">
-                    <span className="text-xs font-medium text-stone-500">
-                      {item.category}
-                    </span>
-                    <p className="font-display text-xl font-semibold text-stone-800 leading-snug">
-                      {item.title}
-                    </p>
-                  </div>
-                )}
-
-                <div className="p-5">
-                  <div className="flex items-center gap-2 text-xs text-stone-500">
-                    <span>{item.category}</span>
-                    <span aria-hidden="true">·</span>
-                    <span className="font-mono tabular-nums">
-                      {new Date(item.publishedAt).toLocaleDateString()}
-                    </span>
-                  </div>
-                  <h3 className="font-display text-xl font-semibold text-stone-900 mt-2 text-balance">
-                    {item.title}
+        <div className="mt-6 flex items-center gap-3">
+          {previousSlideButton}
+          <div
+            ref={announcementsTrackRef}
+            className="min-w-0 flex-1 flex snap-x snap-mandatory gap-6 overflow-x-auto scroll-smooth pb-2"
+          >
+            {[1, 2, 3].map((slot) => (
+              <div
+                key={slot}
+                className="min-h-[400px] w-full shrink-0 snap-start bg-white border border-stone-200 rounded-xl p-7 flex flex-col justify-between sm:w-[calc(50%-0.75rem)]"
+              >
+                <div className="h-48 rounded-lg border border-dashed border-stone-300 bg-stone-50 flex items-center justify-center text-sm text-stone-500">
+                  Announcement Image Slot 0{slot}
+                </div>
+                <div className="pt-5">
+                  <p className="text-sm text-stone-500 font-mono tabular-nums">
+                    Bulletin 0{slot} · Pending Post
+                  </p>
+                  <h3 className="font-display text-xl font-semibold text-stone-900 mt-2">
+                    No announcements published yet
                   </h3>
-                  <p className="text-sm text-stone-600 mt-2 leading-relaxed line-clamp-3">
-                    {item.summary}
+                  <p className="text-base text-stone-600 mt-3 leading-relaxed">
+                    {canManage
+                      ? 'Use "Publish Announcement" above to post official PTC updates and upload images.'
+                      : 'Official CESSCA, Sports, Culture, and Organization notices will appear here once published.'}
                   </p>
                 </div>
               </div>
+            ))}
+          </div>
+          {nextSlideButton}
+        </div>
+      ) : (
+        <div className="mt-6 flex items-center gap-3">
+          {previousSlideButton}
+          <div
+            ref={announcementsTrackRef}
+            className="min-w-0 flex-1 flex snap-x snap-mandatory gap-6 overflow-x-auto scroll-smooth pb-2"
+          >
+            {announcements.map((item) => (
+              <article
+                key={item.id}
+                className="w-full shrink-0 snap-start bg-white border border-stone-200 rounded-xl overflow-hidden flex flex-col justify-between sm:w-[calc(50%-0.75rem)]"
+              >
+                <div>
+                  {item.imageUrl ? (
+                    <div className="aspect-[16/10] bg-stone-100 overflow-hidden border-b border-stone-200">
+                      <img
+                        src={item.imageUrl}
+                        alt={item.title}
+                        referrerPolicy="no-referrer"
+                        className="w-full h-full object-cover"
+                      />
+                    </div>
+                  ) : (
+                    <div className="aspect-[16/10] bg-stone-100 border-b border-stone-200 p-6 flex flex-col justify-between">
+                      <span className="text-sm font-medium text-stone-500">
+                        {item.category}
+                      </span>
+                      <p className="font-display text-xl font-semibold text-stone-800 leading-snug">
+                        {item.title}
+                      </p>
+                    </div>
+                  )}
 
-              <div className="px-5 pb-5 pt-2 flex items-center justify-between gap-3 border-t border-stone-100">
-                <button
-                  type="button"
-                  onClick={() => setSelectedNotice(item)}
-                  className="text-xs font-semibold text-emerald-900 hover:text-emerald-700 transition-colors"
-                >
-                  Read Full Notice
-                </button>
-                {canManage && (
+                  <div className="p-6">
+                    <div className="flex items-center gap-2 text-sm text-stone-500">
+                      <span>{item.category}</span>
+                      <span aria-hidden="true">·</span>
+                      <span className="font-mono tabular-nums">
+                        {new Date(item.publishedAt).toLocaleDateString()}
+                      </span>
+                    </div>
+                    <h3 className="font-display text-xl font-semibold text-stone-900 mt-2 text-balance">
+                      {item.title}
+                    </h3>
+                    <p className="text-base text-stone-600 mt-3 leading-relaxed line-clamp-3">
+                      {item.summary}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="px-5 pb-5 pt-2 flex items-center justify-between gap-3 border-t border-stone-100">
                   <button
                     type="button"
-                    onClick={() => handleDelete(item.id)}
-                    aria-label={`Delete ${item.title}`}
-                    className="p-1.5 text-stone-400 hover:text-red-700 rounded transition-colors"
+                    onClick={() => setSelectedNotice(item)}
+                    className="text-xs font-semibold text-emerald-900 hover:text-emerald-700 transition-colors"
                   >
-                    <Trash2 className="w-4 h-4" />
+                    Read Full Notice
                   </button>
-                )}
-              </div>
-            </article>
-          ))}
+                  {canManage && (
+                    <button
+                      type="button"
+                      onClick={() => handleDelete(item.id)}
+                      aria-label={`Delete ${item.title}`}
+                      className="p-1.5 text-stone-400 hover:text-red-700 rounded transition-colors"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  )}
+                </div>
+              </article>
+            ))}
+          </div>
+          {nextSlideButton}
+        </div>
+      )}
+
+      {hasMore && (
+        <div className="mt-5 flex flex-col items-center gap-2">
+          <button
+            type="button"
+            onClick={handleLoadMore}
+            disabled={loadingMore}
+            className="rounded-lg border border-white/40 px-5 py-2.5 text-sm font-medium text-white hover:bg-white/10 disabled:opacity-60"
+          >
+            {loadingMore ? 'Loading older announcements...' : 'Load older announcements'}
+          </button>
+          {loadMoreError && (
+            <p className="text-sm text-red-200" role="alert">
+              {loadMoreError}
+            </p>
+          )}
         </div>
       )}
 

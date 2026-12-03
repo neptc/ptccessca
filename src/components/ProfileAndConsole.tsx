@@ -1,6 +1,7 @@
 import { useEffect, useState, type ChangeEvent, type FormEvent } from 'react';
 import { Copy, ImagePlus, LogOut, Trash2, UserPlus } from 'lucide-react';
 import { api } from '../lib/api';
+import { DEFAULT_MISSION_TEXT, DEFAULT_VISION_TEXT } from '../lib/siteDefaults';
 import {
   ADMIN_DEPARTMENTS,
   type AdminDepartment,
@@ -23,6 +24,8 @@ interface ProfileAndConsoleProps {
 }
 
 type ConsoleTab = 'profile' | 'queue' | 'accounts' | 'site';
+
+const ADMIN_ACCOUNT_SLOTS = 10;
 
 export function ProfileAndConsole({
   user,
@@ -74,9 +77,18 @@ export function ProfileAndConsole({
 
   // Site settings state (Super Admin)
   const [bannerCaption, setBannerCaption] = useState(siteSettings.ptcBannerCaption);
-  const [missionText, setMissionText] = useState(siteSettings.missionText);
-  const [visionText, setVisionText] = useState(siteSettings.visionText);
+  const [missionText, setMissionText] = useState(
+    siteSettings.missionText || DEFAULT_MISSION_TEXT
+  );
+  const [visionText, setVisionText] = useState(
+    siteSettings.visionText || DEFAULT_VISION_TEXT
+  );
   const [siteMsg, setSiteMsg] = useState('');
+
+  const departmentAdminAccounts = accounts
+    .filter((account) => account.role === 'admin')
+    .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  const superAdminAccounts = accounts.filter((account) => account.role === 'super_admin');
 
   useEffect(() => {
     setFullName(user.fullName);
@@ -89,8 +101,8 @@ export function ProfileAndConsole({
 
   useEffect(() => {
     setBannerCaption(siteSettings.ptcBannerCaption);
-    setMissionText(siteSettings.missionText);
-    setVisionText(siteSettings.visionText);
+    setMissionText(siteSettings.missionText || DEFAULT_MISSION_TEXT);
+    setVisionText(siteSettings.visionText || DEFAULT_VISION_TEXT);
   }, [siteSettings]);
 
   useEffect(() => {
@@ -669,7 +681,9 @@ export function ProfileAndConsole({
                   className="w-full px-3 py-2 text-sm bg-white border border-stone-300 rounded-lg"
                 >
                   <option value="admin">Department Admin</option>
-                  <option value="super_admin">CESSCA Super Admin</option>
+                  <option value="super_admin" disabled={superAdminAccounts.length >= 1}>
+                    CESSCA Super Admin
+                  </option>
                   <option value="user">User / Student</option>
                 </select>
               </div>
@@ -734,6 +748,10 @@ export function ProfileAndConsole({
             <div className="flex justify-end">
               <button
                 type="submit"
+                disabled={
+                  (newRole === 'admin' && departmentAdminAccounts.length >= ADMIN_ACCOUNT_SLOTS) ||
+                  (newRole === 'super_admin' && superAdminAccounts.length >= 1)
+                }
                 className="inline-flex items-center gap-2 px-5 py-2 text-xs font-semibold text-white bg-emerald-900 rounded-lg hover:bg-emerald-800"
               >
                 <UserPlus className="w-4 h-4" />
@@ -741,6 +759,71 @@ export function ProfileAndConsole({
               </button>
             </div>
           </form>
+
+          <div className="bg-white border border-stone-200 rounded-xl p-6">
+            <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2 mb-4">
+              <div>
+                <h3 className="font-display text-xl font-semibold text-stone-900">
+                  Administrator Profile Slots
+                </h3>
+                <p className="text-xs text-stone-500 mt-1">
+                  10 Department Admin profiles and one separate CESSCA Super Admin profile.
+                </p>
+              </div>
+              <p className="text-sm font-semibold text-stone-700">
+                {departmentAdminAccounts.length}/{ADMIN_ACCOUNT_SLOTS} Admin · {superAdminAccounts.length}/1 Super Admin
+              </p>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+              {Array.from({ length: ADMIN_ACCOUNT_SLOTS }, (_, index) => {
+                const account = departmentAdminAccounts[index];
+                return (
+                  <div
+                    key={`admin-slot-${index}`}
+                    className="min-w-0 rounded-lg border border-stone-200 bg-stone-50 p-3"
+                  >
+                    <p className="text-xs font-semibold text-stone-500">
+                      Admin Profile {String(index + 1).padStart(2, '0')}
+                    </p>
+                    {account ? (
+                      <>
+                        <p className="mt-1 truncate text-sm font-semibold text-stone-900">
+                          {account.fullName}
+                        </p>
+                        <p className="truncate text-xs text-stone-600">
+                          {account.department} · {account.email}
+                        </p>
+                      </>
+                    ) : (
+                      <p className="mt-1 text-sm text-stone-500">Available</p>
+                    )}
+                  </div>
+                );
+              })}
+              <div className="min-w-0 rounded-lg border border-emerald-200 bg-emerald-50 p-3">
+                <p className="text-xs font-semibold text-emerald-900">
+                  CESSCA Super Admin Profile
+                </p>
+                {superAdminAccounts[0] ? (
+                  <>
+                    <p className="mt-1 truncate text-sm font-semibold text-stone-900">
+                      {superAdminAccounts[0].fullName}
+                    </p>
+                    <p className="truncate text-xs text-stone-600">
+                      {superAdminAccounts[0].email}
+                    </p>
+                  </>
+                ) : (
+                  <p className="mt-1 text-sm text-stone-500">Available</p>
+                )}
+              </div>
+            </div>
+            {(departmentAdminAccounts.length > ADMIN_ACCOUNT_SLOTS || superAdminAccounts.length > 1) && (
+              <p className="mt-3 text-xs text-red-700" role="alert">
+                More administrator accounts exist than the 10 Admin + 1 Super Admin profile slots.
+              </p>
+            )}
+          </div>
 
           <div className="bg-white border border-stone-200 rounded-xl p-6">
             <h3 className="font-display text-xl font-semibold text-stone-900 mb-4">

@@ -9,6 +9,8 @@ import type {
   UserProfile,
 } from '../types/portal';
 
+export const ANNOUNCEMENTS_PAGE_SIZE = 12;
+
 async function request<T>(
   url: string,
   options: RequestInit = {},
@@ -60,6 +62,11 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(body),
     }),
+
+  listLoginProfiles: () =>
+    request<{
+      profiles: Array<Pick<UserProfile, 'fullName' | 'role' | 'department'>>;
+    }>('/api/auth/login-profiles'),
 
   getMe: (token: string) => request<{ user: UserProfile }>('/api/auth/me', {}, token),
 
@@ -118,7 +125,10 @@ export const api = {
       body: JSON.stringify(body),
     }, token),
 
-  listAnnouncements: () => request<{ announcements: AnnouncementItem[] }>('/api/announcements'),
+  listAnnouncements: ({ limit, offset }: { limit: number; offset: number }) =>
+    request<{ announcements: AnnouncementItem[]; total: number; hasMore: boolean }>(
+      `/api/announcements?limit=${encodeURIComponent(limit)}&offset=${encodeURIComponent(offset)}`
+    ),
 
   createAnnouncement: (
     token: string,

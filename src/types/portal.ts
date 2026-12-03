@@ -11,6 +11,7 @@ export type AdminDepartment =
   | 'Good Moral'
   | 'Sports'
   | 'Culture and the Arts'
+  | 'Organizations'
   | 'SSC'
   | 'JPCS'
   | 'Plumage';
@@ -159,6 +160,7 @@ export const ADMIN_DEPARTMENTS: AdminDepartment[] = [
   'Good Moral',
   'Sports',
   'Culture and the Arts',
+  'Organizations',
   'SSC',
   'JPCS',
   'Plumage',

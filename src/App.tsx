@@ -7,7 +7,7 @@ import { PtcBannerSection } from './components/PtcBannerSection';
 import { ServicePortals } from './components/ServicePortals';
 import { ServiceTabsBar } from './components/ServiceTabsBar';
 import { TopBar, type MainTab } from './components/TopBar';
-import { api } from './lib/api';
+import { ANNOUNCEMENTS_PAGE_SIZE, api } from './lib/api';
 import type {
   AnnouncementItem,
   BootstrapStatus,
@@ -39,22 +39,39 @@ export default function App() {
   });
 
   const [announcements, setAnnouncements] = useState<AnnouncementItem[]>([]);
+  const [hasMoreAnnouncements, setHasMoreAnnouncements] = useState(false);
   const [loadingInitial, setLoadingInitial] = useState(true);
 
   useEffect(() => {
     Promise.all([
       api.getBootstrapStatus(),
       api.getSiteSettings(),
-      api.listAnnouncements(),
+      api.listAnnouncements({ limit: ANNOUNCEMENTS_PAGE_SIZE, offset: 0 }),
     ])
       .then(([boot, site, ann]) => {
         setBootstrapStatus(boot);
         setSiteSettings(site.settings);
         setAnnouncements(ann.announcements);
+        setHasMoreAnnouncements(ann.hasMore);
       })
       .catch(() => {})
       .finally(() => setLoadingInitial(false));
   }, []);
+
+  async function loadMoreAnnouncements(offset: number) {
+    const result = await api.listAnnouncements({
+      limit: ANNOUNCEMENTS_PAGE_SIZE,
+      offset,
+    });
+    setAnnouncements((current) => {
+      const currentIds = new Set(current.map((item) => item.id));
+      return [
+        ...current,
+        ...result.announcements.filter((item) => !currentIds.has(item.id)),
+      ];
+    });
+    setHasMoreAnnouncements(result.hasMore);
+  }
 
   function handleAuthenticated(nextToken: string, nextUser: UserProfile) {
     setToken(nextToken);
@@ -78,7 +95,7 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#FAF9F6] text-stone-900">
+    <div className="min-h-screen flex flex-col bg-[#0A3933] text-stone-100">
       <TopBar
         activeTab={activeTab}
         onSelectTab={setActiveTab}
@@ -89,12 +106,7 @@ export default function App() {
 
       <main className="flex-1">
         {/* Sketch Zone 1: PTC PICTURE */}
-        <PtcBannerSection
-          settings={siteSettings}
-          user={user}
-          token={token}
-          onSettingsUpdated={setSiteSettings}
-        />
+        <PtcBannerSection />
 
         {/* Sketch Zone 2: TABS FOR SERVICES */}
         <ServiceTabsBar
@@ -107,9 +119,11 @@ export default function App() {
         {activeTab === 'homepage' && (
           <AnnouncementsSection
             announcements={announcements}
+            hasMore={hasMoreAnnouncements}
             loading={loadingInitial}
             user={user}
             token={token}
+            onLoadMore={loadMoreAnnouncements}
             onAnnouncementCreated={(item) =>
               setAnnouncements((prev) => [item, ...prev])
             }
@@ -152,18 +166,8 @@ export default function App() {
         />
       </main>
 
-      <footer className="border-t border-stone-200 bg-white">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-stone-500">
-          <p>
-            Pateros Technological College · Center for Student Services, Sports, Culture, and the Arts (CESSCA)
-          </p>
-          <p>Localhost Campus Portal</p>
-        </div>
-      </footer>
-
       <AuthModal
         open={authModalOpen}
-        bootstrapStatus={bootstrapStatus}
         onClose={() => setAuthModalOpen(false)}
         onAuthenticated={handleAuthenticated}
       />

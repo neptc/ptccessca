@@ -34,24 +34,26 @@ export function ServiceTabsBar({
 
   return (
     <section aria-label="Tabs for services" className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pb-6">
-      <div className="flex items-center gap-2 overflow-x-auto pb-1 border-b border-stone-200">
-        {tabs.map((tab) => {
-          const isActive = activeTab === tab.id;
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => onSelectTab(tab.id)}
-              className={`px-4 py-2.5 text-xs sm:text-sm font-medium rounded-t-lg border-b-2 transition-colors whitespace-nowrap shrink-0 ${
-                isActive
-                  ? 'border-emerald-900 bg-white text-emerald-950'
-                  : 'border-transparent text-stone-600 hover:text-stone-900 hover:bg-stone-100/80'
-              }`}
-            >
-              {tab.label}
-            </button>
-          );
-        })}
+      <div className="overflow-x-auto border-b border-white/20 pb-1">
+        <div className="mx-auto flex w-max min-w-full justify-center items-center gap-2">
+          {tabs.map((tab) => {
+            const isActive = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => onSelectTab(tab.id)}
+                className={`px-5 py-3 text-sm sm:text-base font-medium rounded-t-lg border-b-2 transition-colors whitespace-nowrap shrink-0 ${
+                  isActive
+                    ? 'border-white bg-white text-[#0A3933]'
+                    : 'border-transparent text-stone-100 hover:text-white hover:bg-white/10'
+                }`}
+              >
+                {tab.label}
+              </button>
+            );
+          })}
+        </div>
       </div>
     </section>
   );

@@ -131,6 +131,17 @@ async function startServer() {
     });
   });
 
+  app.get('/api/auth/login-profiles', async (_req, res) => {
+    const users = await listUsers();
+    const departmentAdmins = users
+      .filter((user) => user.role === 'admin')
+      .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+      .slice(0, 10)
+      .map(({ fullName, role, department }) => ({ fullName, role, department }));
+
+    res.json({ profiles: departmentAdmins });
+  });
+
   // One-time Super Admin claim (locks once first CESSCA Super Admin exists)
   app.post('/api/auth/claim-super-admin', async (req, res) => {
     const superAdminCount = await countSuperAdmins();
@@ -320,6 +331,19 @@ async function startServer() {
       return;
     }
 
+    const currentUsers = await listUsers();
+    if (validRole === 'admin' && currentUsers.filter((item) => item.role === 'admin').length >= 10) {
+      res.status(409).json({ error: 'All 10 Department Admin profile slots are in use.' });
+      return;
+    }
+    if (
+      validRole === 'super_admin' &&
+      currentUsers.some((item) => item.role === 'super_admin')
+    ) {
+      res.status(409).json({ error: 'The CESSCA Super Admin profile slot is already in use.' });
+      return;
+    }
+
     const newUser: StoredUser = {
       id: `usr_${crypto.randomUUID()}`,
       username: username.trim(),
@@ -381,9 +405,25 @@ async function startServer() {
   });
 
   // Announcements
-  app.get('/api/announcements', async (_req, res) => {
-    const announcements = await listAnnouncements();
-    res.json({ announcements });
+  app.get('/api/announcements', async (req, res) => {
+    const limit = req.query.limit === undefined ? 12 : Number(req.query.limit);
+    const offset = req.query.offset === undefined ? 0 : Number(req.query.offset);
+    if (
+      !Number.isSafeInteger(limit) ||
+      limit < 1 ||
+      limit > 50 ||
+      !Number.isSafeInteger(offset) ||
+      offset < 0
+    ) {
+      res.status(400).json({ error: 'Announcement limit or offset is invalid.' });
+      return;
+    }
+
+    const result = await listAnnouncements(offset, limit);
+    res.json({
+      ...result,
+      hasMore: offset + result.announcements.length < result.total,
+    });
   });
 
   app.post('/api/announcements', requireAdminOrSuper, async (req: AuthedRequest, res) => {
@@ -462,6 +502,14 @@ async function startServer() {
       return;
     }
 
+    const normalizedApplicantEmail = applicantEmail.trim().toLowerCase();
+    if (!/^[^\s@]+@paterostechnologicalcollege\.edu\.ph$/.test(normalizedApplicantEmail)) {
+      res.status(400).json({
+        error: 'Use your @paterostechnologicalcollege.edu.ph institutional email address.',
+      });
+      return;
+    }
+
     const validDivision: ServiceSubmission['division'] =
       division === 'CESSCA Services' ||
       division === 'Sports' ||
@@ -483,7 +531,7 @@ async function startServer() {
       counselorName: typeof counselorName === 'string' ? counselorName.trim() : '',
       applicantUserId: req.authUser?.id ?? null,
       applicantName: applicantName.trim(),
-      applicantEmail: applicantEmail.trim().toLowerCase(),
+      applicantEmail: normalizedApplicantEmail,
       studentId: typeof studentId === 'string' ? studentId.trim() : '',
       preferredDate: typeof preferredDate === 'string' ? preferredDate.trim() : '',
       preferredTime: typeof preferredTime === 'string' ? preferredTime.trim() : '',

@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { Pencil } from 'lucide-react';
 import { api } from '../lib/api';
+import { DEFAULT_MISSION_TEXT, DEFAULT_VISION_TEXT } from '../lib/siteDefaults';
 import type { SiteSettings, UserProfile } from '../types/portal';
 
 interface MissionVisionSectionProps {
@@ -17,16 +18,16 @@ export function MissionVisionSection({
   onSettingsUpdated,
 }: MissionVisionSectionProps) {
   const [editing, setEditing] = useState(false);
-  const [mission, setMission] = useState(settings.missionText);
-  const [vision, setVision] = useState(settings.visionText);
+  const [mission, setMission] = useState(settings.missionText || DEFAULT_MISSION_TEXT);
+  const [vision, setVision] = useState(settings.visionText || DEFAULT_VISION_TEXT);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
 
   const isSuperAdmin = user?.role === 'super_admin';
 
   function openEditor() {
-    setMission(settings.missionText);
-    setVision(settings.visionText);
+    setMission(settings.missionText || DEFAULT_MISSION_TEXT);
+    setVision(settings.visionText || DEFAULT_VISION_TEXT);
     setEditing(true);
     setError('');
   }
@@ -52,9 +53,9 @@ export function MissionVisionSection({
 
   return (
     <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10">
-      <div className="border-y border-stone-300 py-8 sm:py-10">
+      <div className="border-y border-white/20 py-8 sm:py-10">
         <div className="flex items-center justify-between gap-4 mb-6">
-          <p className="text-xs font-medium text-stone-500">
+          <p className="text-xs font-medium text-stone-200">
             Pateros Technological College · Institutional Charter
           </p>
           {isSuperAdmin && !editing && (
@@ -118,21 +119,19 @@ export function MissionVisionSection({
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-8 md:gap-12">
             <div>
-              <h2 className="font-display text-2xl font-semibold text-stone-900">
+              <h2 className="font-display text-3xl font-semibold text-white">
                 Mission
               </h2>
-              <p className="text-sm sm:text-base text-stone-700 leading-relaxed mt-3 whitespace-pre-line">
-                {settings.missionText ||
-                  'No Mission statement has been saved yet. Sign in as CESSCA Super Admin to publish PTC’s official Mission.'}
+              <p className="text-base sm:text-lg text-stone-100 leading-relaxed mt-3 whitespace-pre-line">
+                {settings.missionText || DEFAULT_MISSION_TEXT}
               </p>
             </div>
-            <div className="md:border-l md:border-stone-200 md:pl-12">
-              <h2 className="font-display text-2xl font-semibold text-stone-900">
+            <div className="md:border-l md:border-white/20 md:pl-12">
+              <h2 className="font-display text-3xl font-semibold text-white">
                 Vision
               </h2>
-              <p className="text-sm sm:text-base text-stone-700 leading-relaxed mt-3 whitespace-pre-line">
-                {settings.visionText ||
-                  'No Vision statement has been saved yet. Sign in as CESSCA Super Admin to publish PTC’s official Vision.'}
+              <p className="text-base sm:text-lg text-stone-100 leading-relaxed mt-3 whitespace-pre-line">
+                {settings.visionText || DEFAULT_VISION_TEXT}
               </p>
             </div>
           </div>

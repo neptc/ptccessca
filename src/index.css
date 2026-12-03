@@ -12,7 +12,36 @@
     scroll-behavior: smooth;
   }
 
+  input,
+  textarea,
+  select {
+    color: #1c1917;
+  }
+
+  input::placeholder,
+  textarea::placeholder {
+    color: #a8a29e;
+    opacity: 1;
+  }
+
   h1, h2, .font-display {
     font-family: var(--font-serif);
+  }
+}
+
+.college-marquee {
+  animation: college-marquee-scroll 14s linear infinite;
+}
+
+.college-marquee span {
+  font-family: "Times New Roman", Times, serif;
+}
+
+@keyframes college-marquee-scroll {
+  from {
+    transform: translateX(-50%);
+  }
+  to {
+    transform: translateX(0);
   }
 }

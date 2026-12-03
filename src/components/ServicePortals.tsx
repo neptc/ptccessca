@@ -6,7 +6,6 @@ import {
   CLINIC_OPTIONS,
   CULTURE_ACTIONS,
   CULTURE_GROUPS,
-  GUIDANCE_COUNSELORS,
   SCHOLARSHIP_TYPES,
   SPORTS_OPTIONS,
   type AdminDepartment,
@@ -27,7 +26,16 @@ type CesscaOffice =
   | 'Clinic Center'
   | 'Good Moral';
 
-type OrganizationName = 'SSC' | 'JPCS' | 'Plumage';
+type OrganizationName =
+  | 'SSC'
+  | 'JPCS'
+  | 'Plumage'
+  | 'U.G'
+  | 'DLC'
+  | 'SF HDE'
+  | 'JPASADS'
+  | 'ATHLETES'
+  | 'IMAGE';
 
 interface ServicePortalsProps {
   portal: PortalCategory;
@@ -47,7 +55,6 @@ export function ServicePortals({
 
   // Contextual sub-options
   const [scholarshipType, setScholarshipType] = useState<string>(SCHOLARSHIP_TYPES[0]);
-  const [counselorName, setCounselorName] = useState<string>(GUIDANCE_COUNSELORS[0]);
   const [alumniOption, setAlumniOption] = useState<string>(ALUMNI_OPTIONS[0]);
   const [clinicOption, setClinicOption] = useState<string>(CLINIC_OPTIONS[0]);
   const [sportsOption, setSportsOption] = useState<string>(SPORTS_OPTIONS[0]);
@@ -163,7 +170,7 @@ export function ServicePortals({
             department: 'Guidance',
             serviceName: 'Guidance (Mental Problems)',
             subOption: 'Counseling Session',
-            counselor: counselorName,
+            counselor: '',
           };
         case 'Discipline':
           return {
@@ -240,11 +247,20 @@ export function ServicePortals({
         counselor: '',
       };
     }
+    if (selectedOrg === 'Plumage') {
+      return {
+        division: 'Other Services',
+        department: 'Plumage',
+        serviceName: 'Plumage',
+        subOption: 'Appointment',
+        counselor: '',
+      };
+    }
     return {
       division: 'Other Services',
-      department: 'Plumage',
-      serviceName: 'Plumage',
-      subOption: 'Appointment',
+      department: 'Organizations',
+      serviceName: selectedOrg,
+      subOption: 'General Appointment',
       counselor: '',
     };
   }
@@ -515,6 +531,12 @@ export function ServicePortals({
                     { id: 'SSC', desc: 'Supreme Student Council · General Appointment' },
                     { id: 'JPCS', desc: 'Junior Philippine Computer Society · Membership' },
                     { id: 'Plumage', desc: 'Contribution · Appointment · Report / News' },
+                    { id: 'U.G', desc: 'Organization service request' },
+                    { id: 'DLC', desc: 'Organization service request' },
+                    { id: 'SF HDE', desc: 'Organization service request' },
+                    { id: 'JPASADS', desc: 'Organization service request' },
+                    { id: 'ATHLETES', desc: 'Organization service request' },
+                    { id: 'IMAGE', desc: 'Organization service request' },
                   ] as const
                 ).map((org) => (
                   <button
@@ -918,30 +940,6 @@ export function ServicePortals({
                   </div>
                 )}
 
-                {portal === 'cessca' && cesscaOffice === 'Guidance' && (
-                  <div>
-                    <label className="block text-xs font-medium text-stone-700 mb-2">
-                      Select Guidance Counselor (Mental Health &amp; Wellness Support)
-                    </label>
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                      {GUIDANCE_COUNSELORS.map((c) => (
-                        <button
-                          key={c}
-                          type="button"
-                          onClick={() => setCounselorName(c)}
-                          className={`px-3 py-2.5 text-xs font-semibold rounded-lg border transition-colors ${
-                            counselorName === c
-                              ? 'bg-emerald-900 text-white border-emerald-900'
-                              : 'bg-stone-50 text-stone-800 border-stone-200 hover:bg-stone-100'
-                          }`}
-                        >
-                          {c}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                )}
-
                 {portal === 'cessca' && cesscaOffice === 'Discipline' && (
                   <p className="text-xs text-stone-600 bg-stone-50 border border-stone-200 rounded-lg p-3">
                     Behavioral Intervention Desk: Schedule a behavioral intervention conference, counseling referral, or clearance consultation.
@@ -1046,11 +1044,13 @@ export function ServicePortals({
                   </div>
                   <div>
                     <label className="block text-xs font-medium text-stone-700 mb-1.5">
-                      Email Address
+                      Institutional Email Address
                     </label>
                     <input
                       type="email"
                       required
+                      pattern=".+@paterostechnologicalcollege[.]edu[.]ph"
+                      title="Use your @paterostechnologicalcollege.edu.ph email address."
                       value={applicantEmail}
                       onChange={(e) => setApplicantEmail(e.target.value)}
                       placeholder="name@paterostechnologicalcollege.edu.ph"
@@ -1062,7 +1062,7 @@ export function ServicePortals({
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                   <div>
                     <label className="block text-xs font-medium text-stone-700 mb-1.5">
-                      Student / Applicant ID
+                      Student ID #
                     </label>
                     <input
                       type="text"

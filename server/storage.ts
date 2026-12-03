@@ -429,24 +429,40 @@ export async function saveSiteSettings(settings: SiteSettings): Promise<SiteSett
   return settings;
 }
 
-export async function listAnnouncements(): Promise<AnnouncementItem[]> {
+export async function listAnnouncements(
+  offset: number,
+  limit: number
+): Promise<{ announcements: AnnouncementItem[]; total: number }> {
   if (mysqlReady && pool) {
     const [rows] = await pool.execute<mysql.RowDataPacket[]>(
-      'SELECT * FROM announcements ORDER BY published_at DESC'
+      'SELECT * FROM announcements ORDER BY published_at DESC LIMIT ? OFFSET ?',
+      [limit, offset]
     );
-    return rows.map((row) => ({
-      id: String(row.id),
-      title: String(row.title),
-      category: String(row.category),
-      summary: String(row.summary),
-      body: String(row.body),
-      imageUrl: String(row.image_url || ''),
-      authorId: String(row.author_id),
-      authorName: String(row.author_name),
-      publishedAt: new Date(row.published_at).toISOString(),
-    }));
+    const [countRows] = await pool.execute<mysql.RowDataPacket[]>(
+      'SELECT COUNT(*) AS total FROM announcements'
+    );
+    return {
+      announcements: rows.map((row) => ({
+        id: String(row.id),
+        title: String(row.title),
+        category: String(row.category),
+        summary: String(row.summary),
+        body: String(row.body),
+        imageUrl: String(row.image_url || ''),
+        authorId: String(row.author_id),
+        authorName: String(row.author_name),
+        publishedAt: new Date(row.published_at).toISOString(),
+      })),
+      total: Number(countRows[0]?.total ?? 0),
+    };
   }
-  return readLocalDb().announcements;
+  const announcements = readLocalDb().announcements
+    .slice()
+    .sort((a, b) => Date.parse(b.publishedAt) - Date.parse(a.publishedAt));
+  return {
+    announcements: announcements.slice(offset, offset + limit),
+    total: announcements.length,
+  };
 }
 
 export async function createAnnouncement(item: AnnouncementItem): Promise<AnnouncementItem> {
