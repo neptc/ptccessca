@@ -4,6 +4,7 @@ import { AuthModal } from './components/AuthModal';
 import { MissionVisionSection } from './components/MissionVisionSection';
 import { ProfileAndConsole } from './components/ProfileAndConsole';
 import { PtcBannerSection } from './components/PtcBannerSection';
+import { RegistrationPage } from './components/RegistrationPage';
 import { ServicePortals } from './components/ServicePortals';
 import { ServiceTabsBar } from './components/ServiceTabsBar';
 import { TopBar, type MainTab } from './components/TopBar';
@@ -25,8 +26,6 @@ export default function App() {
 
   const [bootstrapStatus, setBootstrapStatus] = useState<BootstrapStatus>({
     hasSuperAdmin: true,
-    storageMode: 'localhost-file',
-    blobMode: 'localhost-uploads',
   });
 
   const [siteSettings, setSiteSettings] = useState<SiteSettings>({
@@ -41,6 +40,11 @@ export default function App() {
   const [announcements, setAnnouncements] = useState<AnnouncementItem[]>([]);
   const [hasMoreAnnouncements, setHasMoreAnnouncements] = useState(false);
   const [loadingInitial, setLoadingInitial] = useState(true);
+  const isRegistrationPage = window.location.pathname.replace(/\/+$/, '') === '/register';
+  const inviteCode =
+    isRegistrationPage && window.location.hash.length > 1
+      ? decodeURIComponent(window.location.hash.slice(1))
+      : '';
 
   useEffect(() => {
     Promise.all([
@@ -92,6 +96,15 @@ export default function App() {
     if (activeTab === 'profile') {
       setActiveTab('homepage');
     }
+  }
+
+  if (isRegistrationPage) {
+    return (
+      <RegistrationPage
+        inviteCode={inviteCode}
+        onRegistered={handleAuthenticated}
+      />
+    );
   }
 
   return (

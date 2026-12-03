@@ -84,7 +84,7 @@ export function sanitizeImageUrl(raw: unknown): string {
   if (typeof raw !== 'string') return '';
   const trimmed = raw.trim();
   if (!trimmed) return '';
-  if (trimmed.startsWith('/uploads/')) return trimmed;
+  if (/^\/api\/media\/[A-Za-z0-9_-]{32}$/.test(trimmed)) return trimmed;
   try {
     const parsed = new URL(trimmed);
     if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {

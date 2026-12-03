@@ -1,8 +1,6 @@
 import crypto from 'crypto';
-import fs from 'fs';
 import path from 'path';
-import mysql from 'mysql2/promise';
-import { put } from '@vercel/blob';
+import { createClient, type Client, type Row, type InValue } from '@tursodatabase/serverless/compat';
 import type {
   AdminDepartment,
   AnnouncementItem,
@@ -15,417 +13,520 @@ import type {
 } from '../src/types/portal.ts';
 import type { StoredUser } from './auth.ts';
 
-interface LocalDatabase {
-  users: StoredUser[];
-  siteSettings: SiteSettings;
-  announcements: AnnouncementItem[];
-  appointments: ServiceSubmission[];
-  medicines: MedicineItem[];
-  plumagePosts: PlumagePost[];
+export interface RegistrationInvite {
+  tokenHash: string;
+  role: 'admin' | 'user';
+  department: AdminDepartment;
+  expiresAt: string;
+  createdAt: string;
+  createdBy: string;
+  usedAt: string | null;
 }
 
-const LOCAL_DB_DIR = path.resolve(process.cwd(), '.local_db');
-const LOCAL_DB_FILE = path.join(LOCAL_DB_DIR, 'store.json');
-export const LOCAL_UPLOAD_DIR = path.resolve(process.cwd(), 'uploads');
+export type InviteRegistrationResult = 'created' | 'invalid' | 'expired' | 'used' | 'admin_limit';
+export type MediaChunkResult = 'stored' | 'invalid' | 'invalid_chunk';
 
-const DEFAULT_EMPTY_DB: LocalDatabase = {
-  users: [],
-  siteSettings: {
-    ptcBannerUrl: '',
-    ptcBannerCaption: '',
-    missionText: '',
-    visionText: '',
-    updatedAt: '',
-    updatedBy: '',
-  },
-  announcements: [],
-  appointments: [],
-  medicines: [],
-  plumagePosts: [],
+export const MEDIA_CHUNK_SIZE = 1024 * 1024;
+const MAX_MEDIA_SIZE = 8 * 1024 * 1024;
+
+const EMPTY_SITE_SETTINGS: SiteSettings = {
+  ptcBannerUrl: '',
+  ptcBannerCaption: '',
+  missionText: '',
+  visionText: '',
+  updatedAt: '',
+  updatedBy: '',
 };
 
-let pool: mysql.Pool | null = null;
-let mysqlReady = false;
+const SCHEMA = [
+  `CREATE TABLE IF NOT EXISTS users (
+    id TEXT NOT NULL PRIMARY KEY,
+    username TEXT NOT NULL UNIQUE,
+    email TEXT NOT NULL UNIQUE,
+    password_hash TEXT NOT NULL,
+    full_name TEXT NOT NULL,
+    role TEXT NOT NULL CHECK (role IN ('super_admin', 'admin', 'user')) DEFAULT 'user',
+    department TEXT NOT NULL DEFAULT 'All',
+    title TEXT NOT NULL DEFAULT '',
+    student_or_employee_id TEXT NOT NULL DEFAULT '',
+    avatar_url TEXT NOT NULL DEFAULT '',
+    office_hours TEXT NOT NULL DEFAULT '',
+    bio TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS site_settings (
+    id INTEGER NOT NULL PRIMARY KEY CHECK (id = 1),
+    ptc_banner_url TEXT NOT NULL DEFAULT '',
+    ptc_banner_caption TEXT NOT NULL DEFAULT '',
+    mission_text TEXT NOT NULL DEFAULT '',
+    vision_text TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL,
+    updated_by TEXT NOT NULL DEFAULT ''
+  )`,
+  `CREATE TABLE IF NOT EXISTS announcements (
+    id TEXT NOT NULL PRIMARY KEY,
+    title TEXT NOT NULL,
+    category TEXT NOT NULL,
+    summary TEXT NOT NULL,
+    body TEXT NOT NULL,
+    image_url TEXT NOT NULL DEFAULT '',
+    author_id TEXT NOT NULL,
+    author_name TEXT NOT NULL,
+    published_at TEXT NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_announcements_published ON announcements (published_at)`,
+  `CREATE TABLE IF NOT EXISTS appointments (
+    id TEXT NOT NULL PRIMARY KEY,
+    reference_code TEXT NOT NULL UNIQUE,
+    division TEXT NOT NULL,
+    department TEXT NOT NULL,
+    service_name TEXT NOT NULL,
+    sub_option TEXT NOT NULL DEFAULT '',
+    counselor_name TEXT NOT NULL DEFAULT '',
+    applicant_user_id TEXT,
+    applicant_name TEXT NOT NULL,
+    applicant_email TEXT NOT NULL,
+    student_id TEXT NOT NULL DEFAULT '',
+    preferred_date TEXT NOT NULL DEFAULT '',
+    preferred_time TEXT NOT NULL DEFAULT '',
+    notes TEXT NOT NULL DEFAULT '',
+    attachment_url TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL CHECK (status IN ('Pending', 'Approved', 'Scheduled', 'Completed', 'Declined')) DEFAULT 'Pending',
+    admin_notes TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_appointments_department ON appointments (department)`,
+  `CREATE INDEX IF NOT EXISTS idx_appointments_applicant ON appointments (applicant_user_id)`,
+  `CREATE TABLE IF NOT EXISTS medicines (
+    id TEXT NOT NULL PRIMARY KEY,
+    name TEXT NOT NULL,
+    dosage TEXT NOT NULL DEFAULT '',
+    category TEXT NOT NULL DEFAULT '',
+    stock_count INTEGER NOT NULL DEFAULT 0,
+    unit TEXT NOT NULL DEFAULT 'tablets',
+    notes TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL,
+    updated_by TEXT NOT NULL DEFAULT ''
+  )`,
+  `CREATE TABLE IF NOT EXISTS plumage_posts (
+    id TEXT NOT NULL PRIMARY KEY,
+    post_type TEXT NOT NULL CHECK (post_type IN ('Report / News', 'Contribution')),
+    title TEXT NOT NULL,
+    content TEXT NOT NULL,
+    image_url TEXT NOT NULL DEFAULT '',
+    author_id TEXT,
+    author_name TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('Published', 'Pending Review', 'Archived')) DEFAULT 'Pending Review',
+    created_at TEXT NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_plumage_status_created ON plumage_posts (status, created_at)`,
+  `CREATE TABLE IF NOT EXISTS registration_invites (
+    token_hash TEXT NOT NULL PRIMARY KEY,
+    role TEXT NOT NULL CHECK (role IN ('admin', 'user')),
+    department TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    created_by TEXT NOT NULL,
+    used_at TEXT
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_registration_invites_expiry ON registration_invites (expires_at, used_at)`,
+  `CREATE TABLE IF NOT EXISTS media_uploads (
+    upload_id TEXT NOT NULL PRIMARY KEY,
+    folder TEXT NOT NULL,
+    filename TEXT NOT NULL,
+    content_type TEXT NOT NULL,
+    file_size INTEGER NOT NULL,
+    chunk_count INTEGER NOT NULL,
+    created_by TEXT NOT NULL,
+    created_at TEXT NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS media_upload_chunks (
+    upload_id TEXT NOT NULL,
+    chunk_index INTEGER NOT NULL,
+    data BLOB NOT NULL,
+    PRIMARY KEY (upload_id, chunk_index)
+  )`,
+  `CREATE TABLE IF NOT EXISTS media_files (
+    id TEXT NOT NULL PRIMARY KEY,
+    folder TEXT NOT NULL,
+    filename TEXT NOT NULL,
+    content_type TEXT NOT NULL,
+    file_size INTEGER NOT NULL,
+    created_by TEXT NOT NULL,
+    created_at TEXT NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS media_file_chunks (
+    media_id TEXT NOT NULL,
+    chunk_index INTEGER NOT NULL,
+    data BLOB NOT NULL,
+    PRIMARY KEY (media_id, chunk_index)
+  )`,
+];
 
-function hasMysqlConfig(): boolean {
-  return Boolean(process.env.MYSQL_HOST?.trim() && process.env.MYSQL_DATABASE?.trim());
+let client: Client | null = null;
+let initialization: Promise<void> | null = null;
+
+function getClient(): Client {
+  if (!client) {
+    throw new Error('Turso storage has not been initialized.');
+  }
+  return client;
 }
 
-function hasBlobToken(): boolean {
-  return Boolean(process.env.BLOB_READ_WRITE_TOKEN?.trim());
+async function query(sql: string, args: InValue[] = []): Promise<Row[]> {
+  const result = await getClient().execute({ sql, args });
+  return result.rows;
 }
 
-export function getStorageCapabilities(): {
-  storageMode: 'mysql' | 'localhost-file';
-  blobMode: 'vercel-blob' | 'localhost-uploads';
-} {
+async function execute(sql: string, args: InValue[] = []): Promise<number> {
+  const result = await getClient().execute({ sql, args });
+  return result.rowsAffected;
+}
+
+function text(row: Row, column: string, fallback = ''): string {
+  const value = row[column];
+  return value === null || value === undefined ? fallback : String(value);
+}
+
+function isoDate(row: Row, column: string): string {
+  const value = row[column];
+  if (value === null || value === undefined || value === '') return '';
+  const parsed = new Date(String(value));
+  return Number.isNaN(parsed.getTime()) ? String(value) : parsed.toISOString();
+}
+
+function siteSettingsFromRow(row: Row): SiteSettings {
   return {
-    storageMode: mysqlReady ? 'mysql' : 'localhost-file',
-    blobMode: hasBlobToken() ? 'vercel-blob' : 'localhost-uploads',
+    ptcBannerUrl: text(row, 'ptc_banner_url'),
+    ptcBannerCaption: text(row, 'ptc_banner_caption'),
+    missionText: text(row, 'mission_text'),
+    visionText: text(row, 'vision_text'),
+    updatedAt: isoDate(row, 'updated_at'),
+    updatedBy: text(row, 'updated_by'),
+  };
+}
+
+function mapUserRow(row: Row): StoredUser {
+  return {
+    id: text(row, 'id'),
+    username: text(row, 'username'),
+    email: text(row, 'email'),
+    passwordHash: text(row, 'password_hash'),
+    fullName: text(row, 'full_name'),
+    role: text(row, 'role') as UserRole,
+    department: text(row, 'department', 'All') as AdminDepartment,
+    title: text(row, 'title'),
+    studentOrEmployeeId: text(row, 'student_or_employee_id'),
+    avatarUrl: text(row, 'avatar_url'),
+    officeHours: text(row, 'office_hours'),
+    bio: text(row, 'bio'),
+    createdAt: isoDate(row, 'created_at'),
+  };
+}
+
+function mapAnnouncementRow(row: Row): AnnouncementItem {
+  return {
+    id: text(row, 'id'),
+    title: text(row, 'title'),
+    category: text(row, 'category'),
+    summary: text(row, 'summary'),
+    body: text(row, 'body'),
+    imageUrl: text(row, 'image_url'),
+    authorId: text(row, 'author_id'),
+    authorName: text(row, 'author_name'),
+    publishedAt: isoDate(row, 'published_at'),
+  };
+}
+
+function mapAppointmentRow(row: Row): ServiceSubmission {
+  return {
+    id: text(row, 'id'),
+    referenceCode: text(row, 'reference_code'),
+    division: text(row, 'division') as ServiceSubmission['division'],
+    department: text(row, 'department') as AdminDepartment,
+    serviceName: text(row, 'service_name'),
+    subOption: text(row, 'sub_option'),
+    counselorName: text(row, 'counselor_name'),
+    applicantUserId: row.applicant_user_id ? text(row, 'applicant_user_id') : null,
+    applicantName: text(row, 'applicant_name'),
+    applicantEmail: text(row, 'applicant_email'),
+    studentId: text(row, 'student_id'),
+    preferredDate: text(row, 'preferred_date'),
+    preferredTime: text(row, 'preferred_time'),
+    notes: text(row, 'notes'),
+    attachmentUrl: text(row, 'attachment_url'),
+    status: text(row, 'status') as AppointmentStatus,
+    adminNotes: text(row, 'admin_notes'),
+    createdAt: isoDate(row, 'created_at'),
+  };
+}
+
+function mapMedicineRow(row: Row): MedicineItem {
+  return {
+    id: text(row, 'id'),
+    name: text(row, 'name'),
+    dosage: text(row, 'dosage'),
+    category: text(row, 'category'),
+    stockCount: Number(row.stock_count ?? 0),
+    unit: text(row, 'unit', 'tablets'),
+    notes: text(row, 'notes'),
+    updatedAt: isoDate(row, 'updated_at'),
+    updatedBy: text(row, 'updated_by'),
+  };
+}
+
+function mapPlumageRow(row: Row): PlumagePost {
+  return {
+    id: text(row, 'id'),
+    postType: text(row, 'post_type') as PlumagePost['postType'],
+    title: text(row, 'title'),
+    content: text(row, 'content'),
+    imageUrl: text(row, 'image_url'),
+    authorId: row.author_id ? text(row, 'author_id') : null,
+    authorName: text(row, 'author_name'),
+    status: text(row, 'status') as PlumagePost['status'],
+    createdAt: isoDate(row, 'created_at'),
   };
 }
 
 export async function initStorage(): Promise<void> {
-  if (!fs.existsSync(LOCAL_UPLOAD_DIR)) {
-    fs.mkdirSync(LOCAL_UPLOAD_DIR, { recursive: true });
+  if (initialization) return initialization;
+
+  const url = process.env.TURSO_DATABASE_URL?.trim();
+  const authToken = process.env.TURSO_AUTH_TOKEN?.trim();
+  if (!url || !authToken) {
+    throw new Error('TURSO_DATABASE_URL and TURSO_AUTH_TOKEN must be configured.');
   }
 
-  if (hasMysqlConfig()) {
-    try {
-      const host = process.env.MYSQL_HOST!.trim();
-      const port = Number(process.env.MYSQL_PORT || 3306);
-      const user = process.env.MYSQL_USER?.trim() || 'root';
-      const password = process.env.MYSQL_PASSWORD ?? '';
-      const database = process.env.MYSQL_DATABASE!.trim();
+  client = createClient({ url, authToken });
+  initialization = (async () => {
+    await getClient().batch(SCHEMA, 'write');
+  })();
 
-      const bootstrapConn = await mysql.createConnection({ host, port, user, password });
-      await bootstrapConn.query(
-        `CREATE DATABASE IF NOT EXISTS \`${database.replace(/[^a-zA-Z0-9_]/g, '')}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`
-      );
-      await bootstrapConn.end();
-
-      pool = mysql.createPool({
-        host,
-        port,
-        user,
-        password,
-        database,
-        waitForConnections: true,
-        connectionLimit: 10,
-      });
-
-      await pool.query(`
-        CREATE TABLE IF NOT EXISTS users (
-          id VARCHAR(64) NOT NULL PRIMARY KEY,
-          username VARCHAR(80) NOT NULL UNIQUE,
-          email VARCHAR(160) NOT NULL UNIQUE,
-          password_hash VARCHAR(255) NOT NULL,
-          full_name VARCHAR(160) NOT NULL,
-          role ENUM('super_admin', 'admin', 'user') NOT NULL DEFAULT 'user',
-          department VARCHAR(80) NOT NULL DEFAULT 'All',
-          title VARCHAR(120) NOT NULL DEFAULT '',
-          student_or_employee_id VARCHAR(64) NOT NULL DEFAULT '',
-          avatar_url TEXT NULL,
-          office_hours VARCHAR(160) NOT NULL DEFAULT '',
-          bio TEXT NULL,
-          created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
-        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
-      `);
-
-      await pool.query(`
-        CREATE TABLE IF NOT EXISTS site_settings (
-          id TINYINT NOT NULL PRIMARY KEY DEFAULT 1,
-          ptc_banner_url TEXT NULL,
-          ptc_banner_caption VARCHAR(255) NOT NULL DEFAULT '',
-          mission_text TEXT NULL,
-          vision_text TEXT NULL,
-          updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-          updated_by VARCHAR(160) NOT NULL DEFAULT ''
-        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
-      `);
-
-      await pool.query(`
-        CREATE TABLE IF NOT EXISTS announcements (
-          id VARCHAR(64) NOT NULL PRIMARY KEY,
-          title VARCHAR(255) NOT NULL,
-          category VARCHAR(100) NOT NULL,
-          summary TEXT NOT NULL,
-          body LONGTEXT NOT NULL,
-          image_url TEXT NULL,
-          author_id VARCHAR(64) NOT NULL,
-          author_name VARCHAR(160) NOT NULL,
-          published_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
-        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
-      `);
-
-      await pool.query(`
-        CREATE TABLE IF NOT EXISTS appointments (
-          id VARCHAR(64) NOT NULL PRIMARY KEY,
-          reference_code VARCHAR(32) NOT NULL UNIQUE,
-          division VARCHAR(64) NOT NULL,
-          department VARCHAR(80) NOT NULL,
-          service_name VARCHAR(120) NOT NULL,
-          sub_option VARCHAR(160) NOT NULL DEFAULT '',
-          counselor_name VARCHAR(120) NOT NULL DEFAULT '',
-          applicant_user_id VARCHAR(64) NULL,
-          applicant_name VARCHAR(160) NOT NULL,
-          applicant_email VARCHAR(160) NOT NULL,
-          student_id VARCHAR(64) NOT NULL DEFAULT '',
-          preferred_date VARCHAR(32) NOT NULL DEFAULT '',
-          preferred_time VARCHAR(32) NOT NULL DEFAULT '',
-          notes TEXT NULL,
-          attachment_url TEXT NULL,
-          status ENUM('Pending', 'Approved', 'Scheduled', 'Completed', 'Declined') NOT NULL DEFAULT 'Pending',
-          admin_notes TEXT NULL,
-          created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
-        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
-      `);
-
-      await pool.query(`
-        CREATE TABLE IF NOT EXISTS medicines (
-          id VARCHAR(64) NOT NULL PRIMARY KEY,
-          name VARCHAR(160) NOT NULL,
-          dosage VARCHAR(80) NOT NULL DEFAULT '',
-          category VARCHAR(80) NOT NULL DEFAULT '',
-          stock_count INT NOT NULL DEFAULT 0,
-          unit VARCHAR(40) NOT NULL DEFAULT 'tablets',
-          notes TEXT NULL,
-          updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-          updated_by VARCHAR(160) NOT NULL DEFAULT ''
-        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
-      `);
-
-      await pool.query(`
-        CREATE TABLE IF NOT EXISTS plumage_posts (
-          id VARCHAR(64) NOT NULL PRIMARY KEY,
-          post_type ENUM('Report / News', 'Contribution') NOT NULL,
-          title VARCHAR(255) NOT NULL,
-          content LONGTEXT NOT NULL,
-          image_url TEXT NULL,
-          author_id VARCHAR(64) NULL,
-          author_name VARCHAR(160) NOT NULL,
-          status ENUM('Published', 'Pending Review', 'Archived') NOT NULL DEFAULT 'Pending Review',
-          created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
-        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
-      `);
-
-      mysqlReady = true;
-      return;
-    } catch (err) {
-      console.warn('MySQL connection unavailable; falling back to localhost store:', (err as Error).message);
-      mysqlReady = false;
-      pool = null;
-    }
-  }
-
-  if (!fs.existsSync(LOCAL_DB_DIR)) {
-    fs.mkdirSync(LOCAL_DB_DIR, { recursive: true });
-  }
-  if (!fs.existsSync(LOCAL_DB_FILE)) {
-    fs.writeFileSync(LOCAL_DB_FILE, JSON.stringify(DEFAULT_EMPTY_DB, null, 2), 'utf8');
-  }
-}
-
-function readLocalDb(): LocalDatabase {
-  if (!fs.existsSync(LOCAL_DB_FILE)) {
-    return structuredClone(DEFAULT_EMPTY_DB);
-  }
   try {
-    const raw = fs.readFileSync(LOCAL_DB_FILE, 'utf8');
-    const parsed = JSON.parse(raw) as Partial<LocalDatabase>;
-    return {
-      users: parsed.users ?? [],
-      siteSettings: parsed.siteSettings ?? structuredClone(DEFAULT_EMPTY_DB.siteSettings),
-      announcements: parsed.announcements ?? [],
-      appointments: parsed.appointments ?? [],
-      medicines: parsed.medicines ?? [],
-      plumagePosts: parsed.plumagePosts ?? [],
-    };
-  } catch {
-    return structuredClone(DEFAULT_EMPTY_DB);
+    await initialization;
+  } catch (error) {
+    client?.close();
+    client = null;
+    initialization = null;
+    console.error('Unable to initialize the Turso database schema:', error);
+    throw new Error('Unable to initialize Turso storage.');
   }
-}
-
-function writeLocalDb(db: LocalDatabase): void {
-  if (!fs.existsSync(LOCAL_DB_DIR)) {
-    fs.mkdirSync(LOCAL_DB_DIR, { recursive: true });
-  }
-  fs.writeFileSync(LOCAL_DB_FILE, JSON.stringify(db, null, 2), 'utf8');
-}
-
-function mapUserRow(row: mysql.RowDataPacket): StoredUser {
-  return {
-    id: String(row.id),
-    username: String(row.username),
-    email: String(row.email),
-    passwordHash: String(row.password_hash),
-    fullName: String(row.full_name),
-    role: row.role as UserRole,
-    department: (row.department || 'All') as AdminDepartment,
-    title: String(row.title || ''),
-    studentOrEmployeeId: String(row.student_or_employee_id || ''),
-    avatarUrl: String(row.avatar_url || ''),
-    officeHours: String(row.office_hours || ''),
-    bio: String(row.bio || ''),
-    createdAt: new Date(row.created_at).toISOString(),
-  };
 }
 
 export async function countSuperAdmins(): Promise<number> {
-  if (mysqlReady && pool) {
-    const [rows] = await pool.execute<mysql.RowDataPacket[]>(
-      'SELECT COUNT(*) AS cnt FROM users WHERE role = ?',
-      ['super_admin']
-    );
-    return Number(rows[0]?.cnt ?? 0);
-  }
-  const db = readLocalDb();
-  return db.users.filter((u) => u.role === 'super_admin').length;
+  const rows = await query("SELECT COUNT(*) AS cnt FROM users WHERE role = 'super_admin'");
+  return Number(rows[0]?.cnt ?? 0);
 }
 
 export async function findUserByIdentifier(identifier: string): Promise<StoredUser | null> {
-  const norm = identifier.trim().toLowerCase();
-  if (mysqlReady && pool) {
-    const [rows] = await pool.execute<mysql.RowDataPacket[]>(
-      'SELECT * FROM users WHERE LOWER(email) = ? OR LOWER(username) = ? LIMIT 1',
-      [norm, norm]
-    );
-    return rows.length ? mapUserRow(rows[0]) : null;
-  }
-  const db = readLocalDb();
-  return (
-    db.users.find(
-      (u) => u.email.toLowerCase() === norm || u.username.toLowerCase() === norm
-    ) ?? null
+  const normalized = identifier.trim().toLowerCase();
+  const rows = await query(
+    'SELECT * FROM users WHERE LOWER(email) = ? OR LOWER(username) = ? LIMIT 1',
+    [normalized, normalized]
   );
+  return rows.length ? mapUserRow(rows[0]) : null;
 }
 
 export async function findUserById(id: string): Promise<StoredUser | null> {
-  if (mysqlReady && pool) {
-    const [rows] = await pool.execute<mysql.RowDataPacket[]>(
-      'SELECT * FROM users WHERE id = ? LIMIT 1',
-      [id]
-    );
-    return rows.length ? mapUserRow(rows[0]) : null;
-  }
-  const db = readLocalDb();
-  return db.users.find((u) => u.id === id) ?? null;
+  const rows = await query('SELECT * FROM users WHERE id = ? LIMIT 1', [id]);
+  return rows.length ? mapUserRow(rows[0]) : null;
 }
 
 export async function listUsers(): Promise<StoredUser[]> {
-  if (mysqlReady && pool) {
-    const [rows] = await pool.execute<mysql.RowDataPacket[]>(
-      'SELECT * FROM users ORDER BY created_at DESC'
-    );
-    return rows.map(mapUserRow);
-  }
-  return readLocalDb().users;
+  const rows = await query('SELECT * FROM users ORDER BY created_at DESC');
+  return rows.map(mapUserRow);
 }
 
 export async function createUser(user: StoredUser): Promise<StoredUser> {
-  if (mysqlReady && pool) {
-    await pool.execute(
-      `INSERT INTO users (id, username, email, password_hash, full_name, role, department, title, student_or_employee_id, avatar_url, office_hours, bio, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [
+  await execute(
+    `INSERT INTO users (
+      id, username, email, password_hash, full_name, role, department, title,
+      student_or_employee_id, avatar_url, office_hours, bio, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      user.id,
+      user.username,
+      user.email,
+      user.passwordHash,
+      user.fullName,
+      user.role,
+      user.department,
+      user.title,
+      user.studentOrEmployeeId,
+      user.avatarUrl,
+      user.officeHours,
+      user.bio,
+      user.createdAt,
+    ]
+  );
+  return user;
+}
+
+export async function createRegistrationInvite(invite: RegistrationInvite): Promise<boolean> {
+  const transaction = await getClient().transaction('write');
+  try {
+    if (invite.role === 'admin') {
+      const countRows = await transaction.execute({
+        sql: `SELECT
+          (SELECT COUNT(*) FROM users WHERE role = 'admin') +
+          (SELECT COUNT(*) FROM registration_invites
+           WHERE role = 'admin' AND used_at IS NULL AND expires_at > ?) AS cnt`,
+        args: [new Date().toISOString()],
+      });
+      if (Number(countRows.rows[0]?.cnt ?? 0) >= 10) {
+        await transaction.rollback();
+        return false;
+      }
+    }
+
+    await transaction.execute({
+      sql: `INSERT INTO registration_invites
+        (token_hash, role, department, expires_at, created_at, created_by, used_at)
+       VALUES (?, ?, ?, ?, ?, ?, NULL)`,
+      args: [
+        invite.tokenHash,
+        invite.role,
+        invite.department,
+        invite.expiresAt,
+        invite.createdAt,
+        invite.createdBy,
+      ],
+    });
+    await transaction.commit();
+    return true;
+  } catch (error) {
+    if (!transaction.closed) await transaction.rollback();
+    throw error;
+  }
+}
+
+export async function registerUserWithInvite(
+  tokenHash: string,
+  user: StoredUser
+): Promise<InviteRegistrationResult> {
+  const transaction = await getClient().transaction('write');
+  try {
+    const inviteRows = await transaction.execute({
+      sql: 'SELECT * FROM registration_invites WHERE token_hash = ? LIMIT 1',
+      args: [tokenHash],
+    });
+    const invite = inviteRows.rows[0];
+    if (!invite) {
+      await transaction.rollback();
+      return 'invalid';
+    }
+    if (invite.used_at) {
+      await transaction.rollback();
+      return 'used';
+    }
+    const department = text(invite, 'department');
+    const role = text(invite, 'role') as 'admin' | 'user';
+    if (Date.parse(text(invite, 'expires_at')) <= Date.now()) {
+      await transaction.rollback();
+      return 'expired';
+    }
+    if (role === 'admin') {
+      const countRows = await transaction.execute(
+        "SELECT COUNT(*) AS cnt FROM users WHERE role = 'admin'"
+      );
+      if (Number(countRows.rows[0]?.cnt ?? 0) >= 10) {
+        await transaction.rollback();
+        return 'admin_limit';
+      }
+    }
+    await transaction.execute({
+      sql: `INSERT INTO users (
+        id, username, email, password_hash, full_name, role, department, title,
+        student_or_employee_id, avatar_url, office_hours, bio, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      args: [
         user.id,
         user.username,
         user.email,
         user.passwordHash,
         user.fullName,
-        user.role,
-        user.department,
-        user.title,
+        role,
+        department,
+        role === 'admin' ? `${department} Admin` : user.title,
         user.studentOrEmployeeId,
         user.avatarUrl,
         user.officeHours,
         user.bio,
-        new Date(user.createdAt),
-      ]
-    );
-    return user;
+        user.createdAt,
+      ],
+    });
+    await transaction.execute({
+      sql: 'UPDATE registration_invites SET used_at = ? WHERE token_hash = ? AND used_at IS NULL',
+      args: [new Date().toISOString(), tokenHash],
+    });
+    await transaction.commit();
+    return 'created';
+  } catch (error) {
+    if (!transaction.closed) await transaction.rollback();
+    throw error;
   }
-  const db = readLocalDb();
-  db.users.unshift(user);
-  writeLocalDb(db);
-  return user;
 }
 
 export async function updateUser(
   id: string,
   patch: Partial<Omit<StoredUser, 'id' | 'createdAt'>>
 ): Promise<StoredUser | null> {
-  if (mysqlReady && pool) {
-    const existing = await findUserById(id);
-    if (!existing) return null;
-    const merged: StoredUser = { ...existing, ...patch };
-    await pool.execute(
-      `UPDATE users SET username = ?, email = ?, password_hash = ?, full_name = ?, role = ?, department = ?, title = ?, student_or_employee_id = ?, avatar_url = ?, office_hours = ?, bio = ? WHERE id = ?`,
-      [
-        merged.username,
-        merged.email,
-        merged.passwordHash,
-        merged.fullName,
-        merged.role,
-        merged.department,
-        merged.title,
-        merged.studentOrEmployeeId,
-        merged.avatarUrl,
-        merged.officeHours,
-        merged.bio,
-        id,
-      ]
-    );
-    return merged;
-  }
-  const db = readLocalDb();
-  const idx = db.users.findIndex((u) => u.id === id);
-  if (idx === -1) return null;
-  db.users[idx] = { ...db.users[idx], ...patch };
-  writeLocalDb(db);
-  return db.users[idx];
+  const existing = await findUserById(id);
+  if (!existing) return null;
+  const merged: StoredUser = { ...existing, ...patch };
+  await execute(
+    `UPDATE users SET username = ?, email = ?, password_hash = ?, full_name = ?,
+      role = ?, department = ?, title = ?, student_or_employee_id = ?, avatar_url = ?,
+      office_hours = ?, bio = ? WHERE id = ?`,
+    [
+      merged.username,
+      merged.email,
+      merged.passwordHash,
+      merged.fullName,
+      merged.role,
+      merged.department,
+      merged.title,
+      merged.studentOrEmployeeId,
+      merged.avatarUrl,
+      merged.officeHours,
+      merged.bio,
+      id,
+    ]
+  );
+  return merged;
 }
 
 export async function deleteUser(id: string): Promise<boolean> {
-  if (mysqlReady && pool) {
-    const [res] = await pool.execute<mysql.ResultSetHeader>('DELETE FROM users WHERE id = ?', [id]);
-    return res.affectedRows > 0;
-  }
-  const db = readLocalDb();
-  const next = db.users.filter((u) => u.id !== id);
-  if (next.length === db.users.length) return false;
-  db.users = next;
-  writeLocalDb(db);
-  return true;
+  return (await execute('DELETE FROM users WHERE id = ?', [id])) > 0;
 }
 
 export async function getSiteSettings(): Promise<SiteSettings> {
-  if (mysqlReady && pool) {
-    const [rows] = await pool.execute<mysql.RowDataPacket[]>(
-      'SELECT * FROM site_settings WHERE id = 1 LIMIT 1'
-    );
-    if (!rows.length) {
-      return structuredClone(DEFAULT_EMPTY_DB.siteSettings);
-    }
-    const row = rows[0];
-    return {
-      ptcBannerUrl: String(row.ptc_banner_url || ''),
-      ptcBannerCaption: String(row.ptc_banner_caption || ''),
-      missionText: String(row.mission_text || ''),
-      visionText: String(row.vision_text || ''),
-      updatedAt: row.updated_at ? new Date(row.updated_at).toISOString() : '',
-      updatedBy: String(row.updated_by || ''),
-    };
-  }
-  return readLocalDb().siteSettings;
+  const rows = await query('SELECT * FROM site_settings WHERE id = 1 LIMIT 1');
+  return rows.length ? siteSettingsFromRow(rows[0]) : structuredClone(EMPTY_SITE_SETTINGS);
 }
 
 export async function saveSiteSettings(settings: SiteSettings): Promise<SiteSettings> {
-  if (mysqlReady && pool) {
-    await pool.execute(
-      `INSERT INTO site_settings (id, ptc_banner_url, ptc_banner_caption, mission_text, vision_text, updated_at, updated_by)
-       VALUES (1, ?, ?, ?, ?, ?, ?)
-       ON DUPLICATE KEY UPDATE
-         ptc_banner_url = VALUES(ptc_banner_url),
-         ptc_banner_caption = VALUES(ptc_banner_caption),
-         mission_text = VALUES(mission_text),
-         vision_text = VALUES(vision_text),
-         updated_at = VALUES(updated_at),
-         updated_by = VALUES(updated_by)`,
-      [
-        settings.ptcBannerUrl,
-        settings.ptcBannerCaption,
-        settings.missionText,
-        settings.visionText,
-        new Date(settings.updatedAt),
-        settings.updatedBy,
-      ]
-    );
-    return settings;
-  }
-  const db = readLocalDb();
-  db.siteSettings = settings;
-  writeLocalDb(db);
+  await execute(
+    `INSERT INTO site_settings (
+      id, ptc_banner_url, ptc_banner_caption, mission_text, vision_text, updated_at, updated_by
+    ) VALUES (1, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(id) DO UPDATE SET
+      ptc_banner_url = excluded.ptc_banner_url,
+      ptc_banner_caption = excluded.ptc_banner_caption,
+      mission_text = excluded.mission_text,
+      vision_text = excluded.vision_text,
+      updated_at = excluded.updated_at,
+      updated_by = excluded.updated_by`,
+    [
+      settings.ptcBannerUrl,
+      settings.ptcBannerCaption,
+      settings.missionText,
+      settings.visionText,
+      settings.updatedAt,
+      settings.updatedBy,
+    ]
+  );
   return settings;
 }
 
@@ -433,177 +534,83 @@ export async function listAnnouncements(
   offset: number,
   limit: number
 ): Promise<{ announcements: AnnouncementItem[]; total: number }> {
-  if (mysqlReady && pool) {
-    const [rows] = await pool.execute<mysql.RowDataPacket[]>(
-      'SELECT * FROM announcements ORDER BY published_at DESC LIMIT ? OFFSET ?',
-      [limit, offset]
-    );
-    const [countRows] = await pool.execute<mysql.RowDataPacket[]>(
-      'SELECT COUNT(*) AS total FROM announcements'
-    );
-    return {
-      announcements: rows.map((row) => ({
-        id: String(row.id),
-        title: String(row.title),
-        category: String(row.category),
-        summary: String(row.summary),
-        body: String(row.body),
-        imageUrl: String(row.image_url || ''),
-        authorId: String(row.author_id),
-        authorName: String(row.author_name),
-        publishedAt: new Date(row.published_at).toISOString(),
-      })),
-      total: Number(countRows[0]?.total ?? 0),
-    };
-  }
-  const announcements = readLocalDb().announcements
-    .slice()
-    .sort((a, b) => Date.parse(b.publishedAt) - Date.parse(a.publishedAt));
+  const [rows, countRows] = await Promise.all([
+    query('SELECT * FROM announcements ORDER BY published_at DESC LIMIT ? OFFSET ?', [limit, offset]),
+    query('SELECT COUNT(*) AS total FROM announcements'),
+  ]);
   return {
-    announcements: announcements.slice(offset, offset + limit),
-    total: announcements.length,
+    announcements: rows.map(mapAnnouncementRow),
+    total: Number(countRows[0]?.total ?? 0),
   };
 }
 
 export async function createAnnouncement(item: AnnouncementItem): Promise<AnnouncementItem> {
-  if (mysqlReady && pool) {
-    await pool.execute(
-      `INSERT INTO announcements (id, title, category, summary, body, image_url, author_id, author_name, published_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [
-        item.id,
-        item.title,
-        item.category,
-        item.summary,
-        item.body,
-        item.imageUrl,
-        item.authorId,
-        item.authorName,
-        new Date(item.publishedAt),
-      ]
-    );
-    return item;
-  }
-  const db = readLocalDb();
-  db.announcements.unshift(item);
-  writeLocalDb(db);
+  await execute(
+    `INSERT INTO announcements
+      (id, title, category, summary, body, image_url, author_id, author_name, published_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      item.id,
+      item.title,
+      item.category,
+      item.summary,
+      item.body,
+      item.imageUrl,
+      item.authorId,
+      item.authorName,
+      item.publishedAt,
+    ]
+  );
   return item;
 }
 
 export async function findAnnouncementById(id: string): Promise<AnnouncementItem | null> {
-  if (mysqlReady && pool) {
-    const [rows] = await pool.execute<mysql.RowDataPacket[]>(
-      'SELECT * FROM announcements WHERE id = ? LIMIT 1',
-      [id]
-    );
-    const row = rows[0];
-    if (!row) return null;
-    return {
-      id: String(row.id),
-      title: String(row.title),
-      category: String(row.category),
-      summary: String(row.summary),
-      body: String(row.body),
-      imageUrl: String(row.image_url || ''),
-      authorId: String(row.author_id),
-      authorName: String(row.author_name),
-      publishedAt: new Date(row.published_at).toISOString(),
-    };
-  }
-  return readLocalDb().announcements.find((item) => item.id === id) ?? null;
+  const rows = await query('SELECT * FROM announcements WHERE id = ? LIMIT 1', [id]);
+  return rows.length ? mapAnnouncementRow(rows[0]) : null;
 }
 
 export async function deleteAnnouncement(id: string): Promise<boolean> {
-  if (mysqlReady && pool) {
-    const [res] = await pool.execute<mysql.ResultSetHeader>(
-      'DELETE FROM announcements WHERE id = ?',
-      [id]
-    );
-    return res.affectedRows > 0;
-  }
-  const db = readLocalDb();
-  const next = db.announcements.filter((a) => a.id !== id);
-  if (next.length === db.announcements.length) return false;
-  db.announcements = next;
-  writeLocalDb(db);
-  return true;
-}
-
-function mapAppointmentRow(row: mysql.RowDataPacket): ServiceSubmission {
-  return {
-    id: String(row.id),
-    referenceCode: String(row.reference_code),
-    division: row.division as ServiceSubmission['division'],
-    department: row.department as AdminDepartment,
-    serviceName: String(row.service_name),
-    subOption: String(row.sub_option || ''),
-    counselorName: String(row.counselor_name || ''),
-    applicantUserId: row.applicant_user_id ? String(row.applicant_user_id) : null,
-    applicantName: String(row.applicant_name),
-    applicantEmail: String(row.applicant_email),
-    studentId: String(row.student_id || ''),
-    preferredDate: String(row.preferred_date || ''),
-    preferredTime: String(row.preferred_time || ''),
-    notes: String(row.notes || ''),
-    attachmentUrl: String(row.attachment_url || ''),
-    status: row.status as AppointmentStatus,
-    adminNotes: String(row.admin_notes || ''),
-    createdAt: new Date(row.created_at).toISOString(),
-  };
+  return (await execute('DELETE FROM announcements WHERE id = ?', [id])) > 0;
 }
 
 export async function listAppointments(): Promise<ServiceSubmission[]> {
-  if (mysqlReady && pool) {
-    const [rows] = await pool.execute<mysql.RowDataPacket[]>(
-      'SELECT * FROM appointments ORDER BY created_at DESC'
-    );
-    return rows.map(mapAppointmentRow);
-  }
-  return readLocalDb().appointments;
+  const rows = await query('SELECT * FROM appointments ORDER BY created_at DESC');
+  return rows.map(mapAppointmentRow);
 }
 
 export async function findAppointmentById(id: string): Promise<ServiceSubmission | null> {
-  if (mysqlReady && pool) {
-    const [rows] = await pool.execute<mysql.RowDataPacket[]>(
-      'SELECT * FROM appointments WHERE id = ? LIMIT 1',
-      [id]
-    );
-    return rows.length ? mapAppointmentRow(rows[0]) : null;
-  }
-  return readLocalDb().appointments.find((a) => a.id === id) ?? null;
+  const rows = await query('SELECT * FROM appointments WHERE id = ? LIMIT 1', [id]);
+  return rows.length ? mapAppointmentRow(rows[0]) : null;
 }
 
 export async function createAppointment(item: ServiceSubmission): Promise<ServiceSubmission> {
-  if (mysqlReady && pool) {
-    await pool.execute(
-      `INSERT INTO appointments (id, reference_code, division, department, service_name, sub_option, counselor_name, applicant_user_id, applicant_name, applicant_email, student_id, preferred_date, preferred_time, notes, attachment_url, status, admin_notes, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [
-        item.id,
-        item.referenceCode,
-        item.division,
-        item.department,
-        item.serviceName,
-        item.subOption,
-        item.counselorName,
-        item.applicantUserId,
-        item.applicantName,
-        item.applicantEmail,
-        item.studentId,
-        item.preferredDate,
-        item.preferredTime,
-        item.notes,
-        item.attachmentUrl,
-        item.status,
-        item.adminNotes,
-        new Date(item.createdAt),
-      ]
-    );
-    return item;
-  }
-  const db = readLocalDb();
-  db.appointments.unshift(item);
-  writeLocalDb(db);
+  await execute(
+    `INSERT INTO appointments (
+      id, reference_code, division, department, service_name, sub_option, counselor_name,
+      applicant_user_id, applicant_name, applicant_email, student_id, preferred_date,
+      preferred_time, notes, attachment_url, status, admin_notes, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      item.id,
+      item.referenceCode,
+      item.division,
+      item.department,
+      item.serviceName,
+      item.subOption,
+      item.counselorName,
+      item.applicantUserId,
+      item.applicantName,
+      item.applicantEmail,
+      item.studentId,
+      item.preferredDate,
+      item.preferredTime,
+      item.notes,
+      item.attachmentUrl,
+      item.status,
+      item.adminNotes,
+      item.createdAt,
+    ]
+  );
   return item;
 }
 
@@ -612,63 +619,36 @@ export async function updateAppointmentStatus(
   status: AppointmentStatus,
   adminNotes: string
 ): Promise<ServiceSubmission | null> {
-  if (mysqlReady && pool) {
-    await pool.execute(
-      'UPDATE appointments SET status = ?, admin_notes = ? WHERE id = ?',
-      [status, adminNotes, id]
-    );
-    return findAppointmentById(id);
-  }
-  const db = readLocalDb();
-  const idx = db.appointments.findIndex((a) => a.id === id);
-  if (idx === -1) return null;
-  db.appointments[idx] = { ...db.appointments[idx], status, adminNotes };
-  writeLocalDb(db);
-  return db.appointments[idx];
+  await execute('UPDATE appointments SET status = ?, admin_notes = ? WHERE id = ?', [
+    status,
+    adminNotes,
+    id,
+  ]);
+  return findAppointmentById(id);
 }
 
 export async function listMedicines(): Promise<MedicineItem[]> {
-  if (mysqlReady && pool) {
-    const [rows] = await pool.execute<mysql.RowDataPacket[]>(
-      'SELECT * FROM medicines ORDER BY name ASC'
-    );
-    return rows.map((row) => ({
-      id: String(row.id),
-      name: String(row.name),
-      dosage: String(row.dosage || ''),
-      category: String(row.category || ''),
-      stockCount: Number(row.stock_count),
-      unit: String(row.unit || 'tablets'),
-      notes: String(row.notes || ''),
-      updatedAt: new Date(row.updated_at).toISOString(),
-      updatedBy: String(row.updated_by || ''),
-    }));
-  }
-  return readLocalDb().medicines;
+  const rows = await query('SELECT * FROM medicines ORDER BY name ASC');
+  return rows.map(mapMedicineRow);
 }
 
 export async function createMedicine(item: MedicineItem): Promise<MedicineItem> {
-  if (mysqlReady && pool) {
-    await pool.execute(
-      `INSERT INTO medicines (id, name, dosage, category, stock_count, unit, notes, updated_at, updated_by)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [
-        item.id,
-        item.name,
-        item.dosage,
-        item.category,
-        item.stockCount,
-        item.unit,
-        item.notes,
-        new Date(item.updatedAt),
-        item.updatedBy,
-      ]
-    );
-    return item;
-  }
-  const db = readLocalDb();
-  db.medicines.push(item);
-  writeLocalDb(db);
+  await execute(
+    `INSERT INTO medicines
+      (id, name, dosage, category, stock_count, unit, notes, updated_at, updated_by)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      item.id,
+      item.name,
+      item.dosage,
+      item.category,
+      item.stockCount,
+      item.unit,
+      item.notes,
+      item.updatedAt,
+      item.updatedBy,
+    ]
+  );
   return item;
 }
 
@@ -676,90 +656,54 @@ export async function updateMedicine(
   id: string,
   patch: Partial<Omit<MedicineItem, 'id'>>
 ): Promise<MedicineItem | null> {
-  if (mysqlReady && pool) {
-    const all = await listMedicines();
-    const existing = all.find((m) => m.id === id);
-    if (!existing) return null;
-    const merged: MedicineItem = { ...existing, ...patch, updatedAt: new Date().toISOString() };
-    await pool.execute(
-      `UPDATE medicines SET name = ?, dosage = ?, category = ?, stock_count = ?, unit = ?, notes = ?, updated_at = ?, updated_by = ? WHERE id = ?`,
-      [
-        merged.name,
-        merged.dosage,
-        merged.category,
-        merged.stockCount,
-        merged.unit,
-        merged.notes,
-        new Date(merged.updatedAt),
-        merged.updatedBy,
-        id,
-      ]
-    );
-    return merged;
-  }
-  const db = readLocalDb();
-  const idx = db.medicines.findIndex((m) => m.id === id);
-  if (idx === -1) return null;
-  db.medicines[idx] = { ...db.medicines[idx], ...patch, updatedAt: new Date().toISOString() };
-  writeLocalDb(db);
-  return db.medicines[idx];
+  const rows = await query('SELECT * FROM medicines WHERE id = ? LIMIT 1', [id]);
+  if (!rows.length) return null;
+  const existing = mapMedicineRow(rows[0]);
+  const merged: MedicineItem = { ...existing, ...patch, updatedAt: new Date().toISOString() };
+  await execute(
+    `UPDATE medicines SET name = ?, dosage = ?, category = ?, stock_count = ?, unit = ?,
+      notes = ?, updated_at = ?, updated_by = ? WHERE id = ?`,
+    [
+      merged.name,
+      merged.dosage,
+      merged.category,
+      merged.stockCount,
+      merged.unit,
+      merged.notes,
+      merged.updatedAt,
+      merged.updatedBy,
+      id,
+    ]
+  );
+  return merged;
 }
 
 export async function deleteMedicine(id: string): Promise<boolean> {
-  if (mysqlReady && pool) {
-    const [res] = await pool.execute<mysql.ResultSetHeader>('DELETE FROM medicines WHERE id = ?', [id]);
-    return res.affectedRows > 0;
-  }
-  const db = readLocalDb();
-  const next = db.medicines.filter((m) => m.id !== id);
-  if (next.length === db.medicines.length) return false;
-  db.medicines = next;
-  writeLocalDb(db);
-  return true;
+  return (await execute('DELETE FROM medicines WHERE id = ?', [id])) > 0;
 }
 
 export async function listPlumagePosts(): Promise<PlumagePost[]> {
-  if (mysqlReady && pool) {
-    const [rows] = await pool.execute<mysql.RowDataPacket[]>(
-      'SELECT * FROM plumage_posts ORDER BY created_at DESC'
-    );
-    return rows.map((row) => ({
-      id: String(row.id),
-      postType: row.post_type as PlumagePost['postType'],
-      title: String(row.title),
-      content: String(row.content),
-      imageUrl: String(row.image_url || ''),
-      authorId: row.author_id ? String(row.author_id) : null,
-      authorName: String(row.author_name),
-      status: row.status as PlumagePost['status'],
-      createdAt: new Date(row.created_at).toISOString(),
-    }));
-  }
-  return readLocalDb().plumagePosts;
+  const rows = await query('SELECT * FROM plumage_posts ORDER BY created_at DESC');
+  return rows.map(mapPlumageRow);
 }
 
 export async function createPlumagePost(post: PlumagePost): Promise<PlumagePost> {
-  if (mysqlReady && pool) {
-    await pool.execute(
-      `INSERT INTO plumage_posts (id, post_type, title, content, image_url, author_id, author_name, status, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [
-        post.id,
-        post.postType,
-        post.title,
-        post.content,
-        post.imageUrl,
-        post.authorId,
-        post.authorName,
-        post.status,
-        new Date(post.createdAt),
-      ]
-    );
-    return post;
-  }
-  const db = readLocalDb();
-  db.plumagePosts.unshift(post);
-  writeLocalDb(db);
+  await execute(
+    `INSERT INTO plumage_posts
+      (id, post_type, title, content, image_url, author_id, author_name, status, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      post.id,
+      post.postType,
+      post.title,
+      post.content,
+      post.imageUrl,
+      post.authorId,
+      post.authorName,
+      post.status,
+      post.createdAt,
+    ]
+  );
   return post;
 }
 
@@ -767,17 +711,9 @@ export async function updatePlumagePostStatus(
   id: string,
   status: PlumagePost['status']
 ): Promise<PlumagePost | null> {
-  if (mysqlReady && pool) {
-    await pool.execute('UPDATE plumage_posts SET status = ? WHERE id = ?', [status, id]);
-    const posts = await listPlumagePosts();
-    return posts.find((p) => p.id === id) ?? null;
-  }
-  const db = readLocalDb();
-  const idx = db.plumagePosts.findIndex((p) => p.id === id);
-  if (idx === -1) return null;
-  db.plumagePosts[idx] = { ...db.plumagePosts[idx], status };
-  writeLocalDb(db);
-  return db.plumagePosts[idx];
+  await execute('UPDATE plumage_posts SET status = ? WHERE id = ?', [status, id]);
+  const rows = await query('SELECT * FROM plumage_posts WHERE id = ? LIMIT 1', [id]);
+  return rows.length ? mapPlumageRow(rows[0]) : null;
 }
 
 const ALLOWED_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.webp', '.pdf']);
@@ -788,44 +724,213 @@ const ALLOWED_MIME_TYPES = new Set([
   'application/pdf',
 ]);
 
-export async function saveUploadedBlob(params: {
+function validMediaFile(filename: string, contentType: string): boolean {
+  return (
+    ALLOWED_EXTENSIONS.has(path.extname(filename).toLowerCase()) &&
+    ALLOWED_MIME_TYPES.has(contentType)
+  );
+}
+
+export async function beginMediaUpload(params: {
   filename: string;
   contentType: string;
-  buffer: Buffer;
   folder: string;
-}): Promise<{ url: string; mode: 'vercel-blob' | 'localhost-uploads' }> {
-  const ext = path.extname(params.filename).toLowerCase();
-  if (!ALLOWED_EXTENSIONS.has(ext) || !ALLOWED_MIME_TYPES.has(params.contentType)) {
+  fileSize: number;
+  chunkCount: number;
+  createdBy: string;
+}): Promise<{ uploadId: string; chunkSize: number }> {
+  if (!validMediaFile(params.filename, params.contentType)) {
     throw new Error('Only PNG, JPG, WEBP images and PDF documents are permitted.');
   }
-  if (params.buffer.length > 8 * 1024 * 1024) {
-    throw new Error('File size exceeds the 8MB limit.');
+  if (
+    !Number.isSafeInteger(params.fileSize) ||
+    params.fileSize < 1 ||
+    params.fileSize > MAX_MEDIA_SIZE ||
+    params.chunkCount !== Math.ceil(params.fileSize / MEDIA_CHUNK_SIZE)
+  ) {
+    throw new Error('File size must be between 1 byte and 8 MB.');
   }
 
   const safeFolder = params.folder.replace(/[^a-zA-Z0-9_-]/g, '') || 'general';
-  const uniqueName = `${Date.now()}_${crypto.randomBytes(6).toString('hex')}${ext}`;
-  const blobPath = `ptc-cessca/${safeFolder}/${uniqueName}`;
+  const filename = path.basename(params.filename);
+  const uploadId = crypto.randomBytes(24).toString('base64url');
+  const createdAt = new Date().toISOString();
+  const expiredBefore = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
 
-  if (hasBlobToken()) {
-    const blob = await put(blobPath, params.buffer, {
-      access: 'public',
-      contentType: params.contentType,
-      token: process.env.BLOB_READ_WRITE_TOKEN!.trim(),
+  const transaction = await getClient().transaction('write');
+  try {
+    await transaction.execute({
+      sql: `DELETE FROM media_upload_chunks
+        WHERE upload_id IN (SELECT upload_id FROM media_uploads WHERE created_at < ?)`,
+      args: [expiredBefore],
     });
-    return { url: blob.url, mode: 'vercel-blob' };
+    await transaction.execute({
+      sql: 'DELETE FROM media_uploads WHERE created_at < ?',
+      args: [expiredBefore],
+    });
+    await transaction.execute({
+      sql: `INSERT INTO media_uploads
+        (upload_id, folder, filename, content_type, file_size, chunk_count, created_by, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      args: [
+        uploadId,
+        safeFolder,
+        filename,
+        params.contentType,
+        params.fileSize,
+        params.chunkCount,
+        params.createdBy,
+        createdAt,
+      ],
+    });
+    await transaction.commit();
+    return { uploadId, chunkSize: MEDIA_CHUNK_SIZE };
+  } catch (error) {
+    if (!transaction.closed) await transaction.rollback();
+    throw error;
+  }
+}
+
+export async function saveMediaUploadChunk(params: {
+  uploadId: string;
+  chunkIndex: number;
+  data: Uint8Array;
+  createdBy: string;
+}): Promise<MediaChunkResult> {
+  const uploads = await query(
+    'SELECT file_size, chunk_count FROM media_uploads WHERE upload_id = ? AND created_by = ? LIMIT 1',
+    [params.uploadId, params.createdBy]
+  );
+  const upload = uploads[0];
+  if (!upload) return 'invalid';
+
+  const fileSize = Number(upload.file_size);
+  const chunkCount = Number(upload.chunk_count);
+  if (
+    !Number.isSafeInteger(params.chunkIndex) ||
+    params.chunkIndex < 0 ||
+    params.chunkIndex >= chunkCount
+  ) {
+    return 'invalid';
   }
 
-  const folderDir = path.resolve(LOCAL_UPLOAD_DIR, safeFolder);
-  if (!folderDir.startsWith(LOCAL_UPLOAD_DIR + path.sep)) {
-    throw new Error('Invalid upload folder path.');
+  const expectedSize = Math.min(
+    MEDIA_CHUNK_SIZE,
+    fileSize - params.chunkIndex * MEDIA_CHUNK_SIZE
+  );
+  if (params.data.byteLength !== expectedSize) return 'invalid_chunk';
+
+  await execute(
+    `INSERT INTO media_upload_chunks (upload_id, chunk_index, data) VALUES (?, ?, ?)
+     ON CONFLICT(upload_id, chunk_index) DO UPDATE SET data = excluded.data`,
+    [params.uploadId, params.chunkIndex, params.data]
+  );
+  return 'stored';
+}
+
+export type CompleteMediaUploadResult =
+  | { status: 'created'; mediaId: string }
+  | { status: 'invalid' }
+  | { status: 'incomplete' };
+
+export async function completeMediaUpload(
+  uploadId: string,
+  createdBy: string
+): Promise<CompleteMediaUploadResult> {
+  const transaction = await getClient().transaction('write');
+  try {
+    const uploads = await transaction.execute({
+      sql: 'SELECT * FROM media_uploads WHERE upload_id = ? AND created_by = ? LIMIT 1',
+      args: [uploadId, createdBy],
+    });
+    const upload = uploads.rows[0];
+    if (!upload) {
+      await transaction.rollback();
+      return { status: 'invalid' };
+    }
+
+    const countRows = await transaction.execute({
+      sql: `SELECT COUNT(*) AS chunk_count, COALESCE(SUM(length(data)), 0) AS total_bytes
+        FROM media_upload_chunks WHERE upload_id = ?`,
+      args: [uploadId],
+    });
+    const count = countRows.rows[0];
+    if (
+      Number(count?.chunk_count ?? 0) !== Number(upload.chunk_count) ||
+      Number(count?.total_bytes ?? 0) !== Number(upload.file_size)
+    ) {
+      await transaction.rollback();
+      return { status: 'incomplete' };
+    }
+
+    const mediaId = crypto.randomBytes(24).toString('base64url');
+    await transaction.execute({
+      sql: `INSERT INTO media_files
+        (id, folder, filename, content_type, file_size, created_by, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      args: [
+        mediaId,
+        text(upload, 'folder'),
+        text(upload, 'filename'),
+        text(upload, 'content_type'),
+        Number(upload.file_size),
+        createdBy,
+        new Date().toISOString(),
+      ],
+    });
+    await transaction.execute({
+      sql: `INSERT INTO media_file_chunks (media_id, chunk_index, data)
+        SELECT ?, chunk_index, data FROM media_upload_chunks
+        WHERE upload_id = ? ORDER BY chunk_index`,
+      args: [mediaId, uploadId],
+    });
+    await transaction.execute({
+      sql: 'DELETE FROM media_upload_chunks WHERE upload_id = ?',
+      args: [uploadId],
+    });
+    await transaction.execute({
+      sql: 'DELETE FROM media_uploads WHERE upload_id = ?',
+      args: [uploadId],
+    });
+    await transaction.commit();
+    return { status: 'created', mediaId };
+  } catch (error) {
+    if (!transaction.closed) await transaction.rollback();
+    throw error;
   }
-  if (!fs.existsSync(folderDir)) {
-    fs.mkdirSync(folderDir, { recursive: true });
+}
+
+export interface StoredMediaFile {
+  contentType: string;
+  fileSize: number;
+  chunks: Uint8Array[];
+}
+
+export async function findMediaFile(id: string): Promise<StoredMediaFile | null> {
+  const files = await query(
+    'SELECT content_type, file_size FROM media_files WHERE id = ? LIMIT 1',
+    [id]
+  );
+  const file = files[0];
+  if (!file) return null;
+
+  const chunkRows = await query(
+    'SELECT data FROM media_file_chunks WHERE media_id = ? ORDER BY chunk_index',
+    [id]
+  );
+  const chunks = chunkRows.map((row) => {
+    const value = row.data;
+    if (value instanceof Uint8Array) return value;
+    if (value instanceof ArrayBuffer) return new Uint8Array(value);
+    throw new Error('Stored media contains an invalid binary chunk.');
+  });
+  const totalBytes = chunks.reduce((total, chunk) => total + chunk.byteLength, 0);
+  if (totalBytes !== Number(file.file_size)) {
+    throw new Error('Stored media is incomplete.');
   }
-  const targetPath = path.resolve(folderDir, uniqueName);
-  if (!targetPath.startsWith(folderDir + path.sep)) {
-    throw new Error('Invalid target filename.');
-  }
-  fs.writeFileSync(targetPath, params.buffer);
-  return { url: `/uploads/${safeFolder}/${uniqueName}`, mode: 'localhost-uploads' };
+  return {
+    contentType: text(file, 'content_type'),
+    fileSize: Number(file.file_size),
+    chunks,
+  };
 }

@@ -1,0 +1,130 @@
+import { useState, type FormEvent } from 'react';
+import { api } from '../lib/api';
+import type { UserProfile } from '../types/portal';
+
+interface RegistrationPageProps {
+  inviteCode: string;
+  onRegistered: (token: string, user: UserProfile) => void;
+}
+
+export function RegistrationPage({ inviteCode, onRegistered }: RegistrationPageProps) {
+  const [fullName, setFullName] = useState('');
+  const [username, setUsername] = useState('');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [studentOrEmployeeId, setStudentOrEmployeeId] = useState('');
+  const [error, setError] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+
+  async function handleSubmit(event: FormEvent) {
+    event.preventDefault();
+    setError('');
+    setSubmitting(true);
+    try {
+      const result = await api.registerWithInvite({
+        inviteCode,
+        fullName,
+        username,
+        email,
+        password,
+        studentOrEmployeeId,
+      });
+      window.history.replaceState(null, '', '/');
+      onRegistered(result.token, result.user);
+    } catch (requestError) {
+      setError((requestError as Error).message);
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  return (
+    <main className="min-h-screen flex items-center justify-center bg-[#0A3933] px-4 py-10">
+      <section className="w-full max-w-lg rounded-xl border border-stone-200 bg-white p-6 text-stone-900 sm:p-8">
+        <p className="text-xs font-semibold uppercase tracking-wide text-emerald-900">
+          PTC CESSCA Portal
+        </p>
+        <h1 className="mt-2 font-display text-2xl font-semibold">Create your account</h1>
+        <p className="mt-2 text-sm text-stone-600">
+          This private invitation sets your role and department. It expires after one use or seven days.
+        </p>
+
+        {!inviteCode ? (
+          <p className="mt-5 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800" role="alert">
+            This registration link is missing its invitation code. Ask the Super Admin for a new link.
+          </p>
+        ) : (
+          <form onSubmit={handleSubmit} className="mt-6 space-y-4">
+            <label className="block text-sm font-medium text-stone-700">
+              Full name
+              <input
+                autoComplete="name"
+                required
+                maxLength={160}
+                value={fullName}
+                onChange={(event) => setFullName(event.target.value)}
+                className="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 text-sm"
+              />
+            </label>
+            <label className="block text-sm font-medium text-stone-700">
+              Username
+              <input
+                autoComplete="username"
+                required
+                maxLength={80}
+                value={username}
+                onChange={(event) => setUsername(event.target.value)}
+                className="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 text-sm"
+              />
+            </label>
+            <label className="block text-sm font-medium text-stone-700">
+              Email
+              <input
+                type="email"
+                autoComplete="email"
+                required
+                maxLength={160}
+                value={email}
+                onChange={(event) => setEmail(event.target.value)}
+                className="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 text-sm"
+              />
+            </label>
+            <label className="block text-sm font-medium text-stone-700">
+              Student or employee ID (optional)
+              <input
+                maxLength={64}
+                value={studentOrEmployeeId}
+                onChange={(event) => setStudentOrEmployeeId(event.target.value)}
+                className="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 text-sm"
+              />
+            </label>
+            <label className="block text-sm font-medium text-stone-700">
+              Password (minimum 8 characters)
+              <input
+                type="password"
+                autoComplete="new-password"
+                required
+                minLength={8}
+                value={password}
+                onChange={(event) => setPassword(event.target.value)}
+                className="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 text-sm"
+              />
+            </label>
+            {error && (
+              <p className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800" role="alert">
+                {error}
+              </p>
+            )}
+            <button
+              type="submit"
+              disabled={submitting}
+              className="w-full rounded-lg bg-emerald-900 px-4 py-2.5 text-sm font-semibold text-white hover:bg-emerald-800 disabled:opacity-50"
+            >
+              {submitting ? 'Creating account...' : 'Create account'}
+            </button>
+          </form>
+        )}
+      </section>
+    </main>
+  );
+}

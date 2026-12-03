@@ -1,6 +1,7 @@
 import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
+import { fileURLToPath } from 'url';
 import dotenv from 'dotenv';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { createServer as createViteServer } from 'vite';
@@ -20,25 +21,29 @@ import {
   createAppointment,
   createMedicine,
   createPlumagePost,
+  createRegistrationInvite,
   createUser,
+  beginMediaUpload,
+  completeMediaUpload,
   deleteAnnouncement,
   deleteMedicine,
   deleteUser,
   findAnnouncementById,
   findAppointmentById,
+  findMediaFile,
   findUserById,
   findUserByIdentifier,
   getSiteSettings,
-  getStorageCapabilities,
   initStorage,
   listAnnouncements,
   listAppointments,
   listMedicines,
   listPlumagePosts,
   listUsers,
-  LOCAL_UPLOAD_DIR,
+  registerUserWithInvite,
   saveSiteSettings,
-  saveUploadedBlob,
+  MEDIA_CHUNK_SIZE,
+  saveMediaUploadChunk,
   updateAppointmentStatus,
   updateMedicine,
   updatePlumagePostStatus,
@@ -106,33 +111,20 @@ function canManageDepartment(user: StoredUser, department: AdminDepartment): boo
   return user.department !== 'All' && user.department === department;
 }
 
-async function startServer() {
+export async function createApiApp() {
+  if (process.env.VERCEL === '1' && (process.env.SESSION_SECRET?.trim().length ?? 0) < 32) {
+    throw new Error('Vercel requires SESSION_SECRET to contain at least 32 characters.');
+  }
   await initStorage();
 
   const app = express();
   app.use(express.json({ limit: '12mb' }));
   app.use(attachOptionalUser);
 
-  // Serve confined local uploads safely when Vercel Blob token isn't configured
-  app.get('/uploads/:folder/:filename', (req, res) => {
-    const safeFolder = String(req.params.folder || '').replace(/[^a-zA-Z0-9_-]/g, '');
-    const safeFile = path.basename(String(req.params.filename || ''));
-    const targetPath = path.resolve(LOCAL_UPLOAD_DIR, safeFolder, safeFile);
-    if (!targetPath.startsWith(LOCAL_UPLOAD_DIR + path.sep) || !fs.existsSync(targetPath)) {
-      res.status(404).send('Not found');
-      return;
-    }
-    res.sendFile(targetPath);
-  });
-
   // Bootstrap & storage mode status
   app.get('/api/bootstrap/status', async (_req, res) => {
     const superAdminCount = await countSuperAdmins();
-    const caps = getStorageCapabilities();
-    res.json({
-      hasSuperAdmin: superAdminCount > 0,
-      ...caps,
-    });
+    res.json({ hasSuperAdmin: superAdminCount > 0 });
   });
 
   app.get('/api/auth/login-profiles', async (_req, res) => {
@@ -194,6 +186,102 @@ async function startServer() {
     await createUser(user);
     const token = signSessionToken(user);
     res.status(201).json({ token, user: toPublicUser(user) });
+  });
+
+  app.post('/api/registration-invites', requireSuperAdmin, async (req: AuthedRequest, res) => {
+    const { role, department } = req.body ?? {};
+    if (role !== 'admin' && role !== 'user') {
+      res.status(400).json({ error: 'Invite role must be Admin or User.' });
+      return;
+    }
+    if (role === 'admin' && (!ADMIN_DEPARTMENTS.includes(department) || department === 'All')) {
+      res.status(400).json({ error: 'Choose one specific department for the Admin invite.' });
+      return;
+    }
+
+    const inviteCode = crypto.randomBytes(32).toString('base64url');
+    const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
+    const created = await createRegistrationInvite({
+      tokenHash: crypto.createHash('sha256').update(inviteCode).digest('hex'),
+      role,
+      department: role === 'admin' ? department : 'All',
+      expiresAt,
+      createdAt: new Date().toISOString(),
+      createdBy: req.authUser!.id,
+      usedAt: null,
+    });
+    if (!created) {
+      res.status(409).json({ error: 'All 10 Admin accounts or invitations are already allocated.' });
+      return;
+    }
+    res.status(201).json({ inviteCode, expiresAt });
+  });
+
+  app.post('/api/auth/register-invite', async (req, res) => {
+    const { inviteCode, fullName, username, email, password, studentOrEmployeeId } = req.body ?? {};
+    if (
+      typeof inviteCode !== 'string' ||
+      !/^[A-Za-z0-9_-]{40,50}$/.test(inviteCode) ||
+      typeof fullName !== 'string' ||
+      !fullName.trim() ||
+      typeof username !== 'string' ||
+      !username.trim() ||
+      typeof email !== 'string' ||
+      !email.trim() ||
+      typeof password !== 'string' ||
+      password.length < 8
+    ) {
+      res.status(400).json({
+        error: 'Invite code, name, username, email, and a password of at least 8 characters are required.',
+      });
+      return;
+    }
+
+    const existing = await findUserByIdentifier(email);
+    const existingUsername = await findUserByIdentifier(username);
+    if (existing || existingUsername) {
+      res.status(409).json({ error: 'Email or username already exists.' });
+      return;
+    }
+
+    const user: StoredUser = {
+      id: `usr_${crypto.randomUUID()}`,
+      username: username.trim(),
+      email: email.trim().toLowerCase(),
+      passwordHash: hashPassword(password),
+      fullName: fullName.trim(),
+      role: 'user',
+      department: 'All',
+      title: 'PTC Student / Applicant',
+      studentOrEmployeeId:
+        typeof studentOrEmployeeId === 'string' ? studentOrEmployeeId.trim() : '',
+      avatarUrl: '',
+      officeHours: '',
+      bio: '',
+      createdAt: new Date().toISOString(),
+    };
+    const result = await registerUserWithInvite(
+      crypto.createHash('sha256').update(inviteCode).digest('hex'),
+      user
+    );
+    if (result !== 'created') {
+      const messages = {
+        invalid: 'This registration link is invalid.',
+        expired: 'This registration link has expired. Ask the Super Admin for a new one.',
+        used: 'This registration link has already been used.',
+        admin_limit: 'All 10 Admin accounts are already in use.',
+      };
+      res.status(result === 'admin_limit' ? 409 : 400).json({ error: messages[result] });
+      return;
+    }
+
+    const createdUser = await findUserByIdentifier(user.email);
+    if (!createdUser) {
+      res.status(500).json({ error: 'Account was created but could not be loaded. Please contact the Super Admin.' });
+      return;
+    }
+    const token = signSessionToken(createdUser);
+    res.status(201).json({ token, user: toPublicUser(createdUser) });
   });
 
   // Standard User (Student / Applicant / Alumni) registration
@@ -300,7 +388,7 @@ async function startServer() {
     res.json({ user: toPublicUser(updated) });
   });
 
-  // Super Admin: manage Admins & Users (mirrors phpMyAdmin users table)
+  // Super Admin: manage Admins & Users
   app.get('/api/users', requireSuperAdmin, async (_req, res) => {
     const all = await listUsers();
     res.json({ users: all.map(toPublicUser) });
@@ -752,7 +840,7 @@ async function startServer() {
     res.json({ post: updated });
   });
 
-  // Media upload via Vercel Blob API (or localhost /uploads fallback)
+  // Upload chunks separately to stay within Vercel's request-size limit.
   app.post('/api/upload', requireAuth, async (req: AuthedRequest, res) => {
     const folder = typeof req.body?.folder === 'string' ? req.body.folder : 'media';
     const user = req.authUser!;
@@ -767,42 +855,148 @@ async function startServer() {
       res.status(403).json({ error: 'You do not have permission to upload files for this feature.' });
       return;
     }
+
+    const { filename, contentType, fileSize } = req.body ?? {};
+    const allowedExtensions = new Set(['.png', '.jpg', '.jpeg', '.webp', '.pdf']);
+    const allowedMimeTypes = new Set(['image/png', 'image/jpeg', 'image/webp', 'application/pdf']);
+    if (
+      typeof filename !== 'string' ||
+      typeof contentType !== 'string' ||
+      !allowedExtensions.has(path.extname(filename).toLowerCase()) ||
+      !allowedMimeTypes.has(contentType)
+    ) {
+      res.status(400).json({ error: 'Only PNG, JPG, WEBP images and PDF documents are permitted.' });
+      return;
+    }
+    if (
+      !Number.isSafeInteger(fileSize) ||
+      fileSize < 1 ||
+      fileSize > 8 * 1024 * 1024
+    ) {
+      res.status(400).json({ error: 'File size must be between 1 byte and 8 MB.' });
+      return;
+    }
+
     try {
-      const { filename, contentType, base64Data } = req.body ?? {};
-      if (
-        typeof filename !== 'string' ||
-        typeof contentType !== 'string' ||
-        typeof base64Data !== 'string' ||
-        !filename ||
-        !base64Data
-      ) {
-        res.status(400).json({ error: 'Missing file payload.' });
-        return;
-      }
-      const cleanBase64 = base64Data.includes(',') ? base64Data.split(',')[1] : base64Data;
-      const buffer = Buffer.from(cleanBase64, 'base64');
-      const result = await saveUploadedBlob({
+      const upload = await beginMediaUpload({
         filename,
         contentType,
-        buffer,
         folder,
+        fileSize,
+        chunkCount: Math.ceil(fileSize / MEDIA_CHUNK_SIZE),
+        createdBy: user.id,
       });
-      res.status(201).json(result);
-    } catch (err) {
-      res.status(400).json({ error: (err as Error).message });
+      res.status(201).json(upload);
+    } catch (error) {
+      console.error('Unable to start media upload:', error);
+      res.status(500).json({ error: 'Unable to start media upload in Turso.' });
     }
   });
 
-  // phpMyAdmin SQL schema export for Super Admin
-  app.get('/api/sql-schema', requireSuperAdmin, (_req, res) => {
-    const schemaPath = path.resolve(process.cwd(), 'database/ptc_cessca.sql');
-    if (!fs.existsSync(schemaPath)) {
-      res.status(404).json({ error: 'SQL schema file not found.' });
+  app.put('/api/upload/:uploadId/:chunkIndex', requireAuth, async (req: AuthedRequest, res) => {
+    const { uploadId } = req.params;
+    const chunkIndex = Number(req.params.chunkIndex);
+    const { base64Data } = req.body ?? {};
+    if (
+      !/^[A-Za-z0-9_-]{32}$/.test(uploadId) ||
+      !/^\d+$/.test(req.params.chunkIndex) ||
+      !Number.isSafeInteger(chunkIndex) ||
+      typeof base64Data !== 'string' ||
+      base64Data.length > Math.ceil(MEDIA_CHUNK_SIZE / 3) * 4
+    ) {
+      res.status(400).json({ error: 'Invalid media chunk.' });
       return;
     }
-    const sql = fs.readFileSync(schemaPath, 'utf8');
-    res.json({ sql });
+
+    const data = Buffer.from(base64Data, 'base64');
+    if (!data.length || data.toString('base64') !== base64Data) {
+      res.status(400).json({ error: 'Media chunk must be valid base64 data.' });
+      return;
+    }
+
+    try {
+      const result = await saveMediaUploadChunk({
+        uploadId,
+        chunkIndex,
+        data,
+        createdBy: req.authUser!.id,
+      });
+      if (result === 'invalid') {
+        res.status(404).json({ error: 'Media upload was not found.' });
+        return;
+      }
+      if (result === 'invalid_chunk') {
+        res.status(400).json({ error: 'Media chunk has an invalid size.' });
+        return;
+      }
+      res.json({ stored: true });
+    } catch (error) {
+      console.error('Unable to store media chunk:', error);
+      res.status(500).json({ error: 'Unable to store media in Turso.' });
+    }
   });
+
+  app.post('/api/upload/:uploadId/complete', requireAuth, async (req: AuthedRequest, res) => {
+    const { uploadId } = req.params;
+    if (!/^[A-Za-z0-9_-]{32}$/.test(uploadId)) {
+      res.status(400).json({ error: 'Invalid media upload.' });
+      return;
+    }
+
+    try {
+      const result = await completeMediaUpload(uploadId, req.authUser!.id);
+      if (result.status === 'invalid') {
+        res.status(404).json({ error: 'Media upload was not found.' });
+        return;
+      }
+      if (result.status === 'incomplete') {
+        res.status(409).json({ error: 'Some media chunks are missing or incomplete.' });
+        return;
+      }
+      res.status(201).json({ url: `/api/media/${result.mediaId}`, mode: 'turso' });
+    } catch (error) {
+      console.error('Unable to finalize media upload:', error);
+      res.status(500).json({ error: 'Unable to save media to Turso.' });
+    }
+  });
+
+  app.get('/api/media/:id', async (req, res) => {
+    const { id } = req.params;
+    if (!/^[A-Za-z0-9_-]{32}$/.test(id)) {
+      res.status(404).end();
+      return;
+    }
+
+    try {
+      const media = await findMediaFile(id);
+      if (!media) {
+        res.status(404).end();
+        return;
+      }
+      res.status(200).set({
+        'Content-Type': media.contentType,
+        'Content-Length': String(media.fileSize),
+        'Content-Disposition': 'inline',
+        'Cache-Control': 'public, max-age=31536000, immutable',
+        'X-Content-Type-Options': 'nosniff',
+      });
+      for (const chunk of media.chunks) res.write(chunk);
+      res.end();
+    } catch (error) {
+      console.error('Unable to read media from Turso:', error);
+      if (!res.headersSent) {
+        res.status(500).json({ error: 'Unable to read media from Turso.' });
+      } else {
+        res.end();
+      }
+    }
+  });
+
+  return app;
+}
+
+async function startServer() {
+  const app = await createApiApp();
 
   // Vite middleware for localhost development or static build in production
   const isProd = process.env.NODE_ENV === 'production' && fs.existsSync(path.resolve(process.cwd(), 'dist'));
@@ -825,4 +1019,10 @@ async function startServer() {
   });
 }
 
-startServer();
+if (
+  process.env.VERCEL !== '1' &&
+  process.argv[1] &&
+  path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)
+) {
+  void startServer();
+}

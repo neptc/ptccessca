@@ -11,6 +11,16 @@ import type {
 } from '../types/portal';
 
 export const ANNOUNCEMENTS_PAGE_SIZE = 12;
+const MAX_UPLOAD_SIZE = 8 * 1024 * 1024;
+
+function arrayBufferToBase64(buffer: ArrayBuffer): string {
+  const bytes = new Uint8Array(buffer);
+  let binary = '';
+  for (let offset = 0; offset < bytes.length; offset += 0x8000) {
+    binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000));
+  }
+  return btoa(binary);
+}
 
 async function request<T>(
   url: string,
@@ -63,6 +73,28 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(body),
     }),
+
+  registerWithInvite: (body: {
+    inviteCode: string;
+    fullName: string;
+    username: string;
+    email: string;
+    password: string;
+    studentOrEmployeeId?: string;
+  }) =>
+    request<{ token: string; user: UserProfile }>('/api/auth/register-invite', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+
+  createRegistrationInvite: (
+    token: string,
+    body: { role: 'admin' | 'user'; department: string }
+  ) =>
+    request<{ inviteCode: string; expiresAt: string }>('/api/registration-invites', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }, token),
 
   listLoginProfiles: () =>
     request<{
@@ -244,28 +276,43 @@ export const api = {
     token: string,
     file: File,
     folder: string
-  ): Promise<{ url: string; mode: 'vercel-blob' | 'localhost-uploads' }> => {
-    const base64Data = await new Promise<string>((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => resolve(String(reader.result || ''));
-      reader.onerror = () => reject(new Error('Failed to read selected file.'));
-      reader.readAsDataURL(file);
-    });
+  ): Promise<{ url: string; mode: 'turso' }> => {
+    if (file.size < 1 || file.size > MAX_UPLOAD_SIZE) {
+      throw new Error('Choose a file that is smaller than or equal to 8 MB.');
+    }
 
-    return request<{ url: string; mode: 'vercel-blob' | 'localhost-uploads' }>(
+    const upload = await request<{ uploadId: string; chunkSize: number }>(
       '/api/upload',
       {
         method: 'POST',
         body: JSON.stringify({
           filename: file.name,
           contentType: file.type,
-          base64Data,
+          fileSize: file.size,
           folder,
         }),
       },
       token
     );
-  },
 
-  getSqlSchema: (token: string) => request<{ sql: string }>('/api/sql-schema', {}, token),
+    const chunkCount = Math.ceil(file.size / upload.chunkSize);
+    for (let chunkIndex = 0; chunkIndex < chunkCount; chunkIndex += 1) {
+      const start = chunkIndex * upload.chunkSize;
+      const chunk = await file.slice(start, start + upload.chunkSize).arrayBuffer();
+      await request<{ stored: boolean }>(
+        `/api/upload/${encodeURIComponent(upload.uploadId)}/${chunkIndex}`,
+        {
+          method: 'PUT',
+          body: JSON.stringify({ base64Data: arrayBufferToBase64(chunk) }),
+        },
+        token
+      );
+    }
+
+    return request<{ url: string; mode: 'turso' }>(
+      `/api/upload/${encodeURIComponent(upload.uploadId)}/complete`,
+      { method: 'POST' },
+      token
+    );
+  },
 };

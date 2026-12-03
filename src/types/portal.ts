@@ -167,8 +167,6 @@ export interface PlumagePost {
 
 export interface BootstrapStatus {
   hasSuperAdmin: boolean;
-  storageMode: 'mysql' | 'localhost-file';
-  blobMode: 'vercel-blob' | 'localhost-uploads';
 }
 
 export const GUIDANCE_COUNSELORS = [

@@ -1,5 +1,5 @@
 import { useEffect, useState, type ChangeEvent, type FormEvent } from 'react';
-import { Copy, ImagePlus, LogOut, Trash2, UserPlus } from 'lucide-react';
+import { ImagePlus, LogOut, Trash2, UserPlus } from 'lucide-react';
 import { api } from '../lib/api';
 import { DEFAULT_MISSION_TEXT, DEFAULT_VISION_TEXT } from '../lib/siteDefaults';
 import {
@@ -74,8 +74,11 @@ export function ProfileAndConsole({
   const [newTitle, setNewTitle] = useState('');
   const [newOfficeHours, setNewOfficeHours] = useState('');
   const [acctError, setAcctError] = useState('');
-  const [sqlSchemaText, setSqlSchemaText] = useState('');
-  const [copiedSql, setCopiedSql] = useState(false);
+  const [inviteRole, setInviteRole] = useState<'admin' | 'user'>('admin');
+  const [inviteDepartment, setInviteDepartment] = useState<AdminDepartment>('Guidance');
+  const [registrationInviteUrl, setRegistrationInviteUrl] = useState('');
+  const [registrationInviteExpiresAt, setRegistrationInviteExpiresAt] = useState('');
+  const [registrationInviteError, setRegistrationInviteError] = useState('');
 
   // Site settings state (Super Admin)
   const [bannerCaption, setBannerCaption] = useState(siteSettings.ptcBannerCaption);
@@ -125,10 +128,10 @@ export function ProfileAndConsole({
     }
     if (consoleTab === 'accounts' && isSuperAdmin) {
       setLoadingAccounts(true);
-      Promise.all([api.listUsers(token), api.getSqlSchema(token)])
-        .then(([uRes, sRes]) => {
+      api
+        .listUsers(token)
+        .then((uRes) => {
           setAccounts(uRes.users);
-          setSqlSchemaText(sRes.sql);
         })
         .catch((err) => setProfileErr((err as Error).message))
         .finally(() => setLoadingAccounts(false));
@@ -225,6 +228,22 @@ export function ProfileAndConsole({
       setAccounts((prev) => prev.filter((a) => a.id !== id));
     } catch (err) {
       setAcctError((err as Error).message);
+    }
+  }
+
+  async function handleCreateRegistrationInvite(e: FormEvent) {
+    e.preventDefault();
+    setRegistrationInviteError('');
+    setRegistrationInviteUrl('');
+    try {
+      const result = await api.createRegistrationInvite(token, {
+        role: inviteRole,
+        department: inviteDepartment,
+      });
+      setRegistrationInviteUrl(`${window.location.origin}/register#${result.inviteCode}`);
+      setRegistrationInviteExpiresAt(result.expiresAt);
+    } catch (err) {
+      setRegistrationInviteError((err as Error).message);
     }
   }
 
@@ -338,7 +357,7 @@ export function ProfileAndConsole({
                       : 'text-stone-600 hover:text-stone-900'
                   }`}
                 >
-                  Accounts &amp; phpMyAdmin
+                  Accounts &amp; Invitations
                 </button>
                 <button
                   type="button"
@@ -637,7 +656,7 @@ export function ProfileAndConsole({
         </div>
       )}
 
-      {/* Tab 3: Super Admin Accounts & phpMyAdmin Schema */}
+      {/* Tab 3: Super Admin Accounts & Registration Invitations */}
       {consoleTab === 'accounts' && isSuperAdmin && (
         <div className="space-y-6">
           {profileErr && (
@@ -645,6 +664,73 @@ export function ProfileAndConsole({
               {profileErr}
             </p>
           )}
+          <form
+            onSubmit={handleCreateRegistrationInvite}
+            className="rounded-xl border border-emerald-200 bg-emerald-50 p-6 space-y-4"
+          >
+            <div>
+              <h3 className="font-display text-xl font-semibold text-stone-900">
+                Create a Private Registration Link
+              </h3>
+              <p className="mt-1 text-xs text-stone-600">
+                The link works once and expires in 7 days. Share it privately with the intended person.
+              </p>
+            </div>
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <label className="block text-xs font-medium text-stone-700">
+                Account role
+                <select
+                  value={inviteRole}
+                  onChange={(e) => setInviteRole(e.target.value as 'admin' | 'user')}
+                  className="mt-1 w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm"
+                >
+                  <option value="admin">Department Admin</option>
+                  <option value="user">User / Student</option>
+                </select>
+              </label>
+              {inviteRole === 'admin' && (
+                <label className="block text-xs font-medium text-stone-700">
+                  Assigned department
+                  <select
+                    value={inviteDepartment}
+                    onChange={(e) => setInviteDepartment(e.target.value as AdminDepartment)}
+                    className="mt-1 w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm"
+                  >
+                    {ADMIN_DEPARTMENTS.filter((department) => department !== 'All').map((department) => (
+                      <option key={department} value={department}>
+                        {department}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+            </div>
+            {registrationInviteError && (
+              <p className="text-sm text-red-700" role="alert">{registrationInviteError}</p>
+            )}
+            <button
+              type="submit"
+              className="rounded-lg bg-emerald-900 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-800"
+            >
+              Generate single-use link
+            </button>
+            {registrationInviteUrl && (
+              <div>
+                <label className="block text-xs font-medium text-stone-700">
+                  Private registration link (expires {new Date(registrationInviteExpiresAt).toLocaleString()})
+                  <input
+                    readOnly
+                    value={registrationInviteUrl}
+                    onFocus={(e) => e.currentTarget.select()}
+                    className="mt-1 w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm"
+                  />
+                </label>
+                <p className="mt-1 text-xs text-stone-600">
+                  Copy this link now; the invitation code is stored only as a hash and cannot be shown again.
+                </p>
+              </div>
+            )}
+          </form>
           <form
             onSubmit={handleCreateAccount}
             className="bg-white border border-stone-200 rounded-xl p-6 space-y-4"
@@ -912,32 +998,9 @@ export function ProfileAndConsole({
             )}
           </div>
 
-          <div className="bg-white border border-stone-200 rounded-xl p-6 space-y-3">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div>
-                <h3 className="font-display text-lg font-semibold text-stone-900">
-                  Localhost phpMyAdmin &amp; Vercel Blob Configuration
-                </h3>
-                <p className="text-xs text-stone-500 mt-0.5">
-                  Active DB: {bootstrapStatus.storageMode === 'mysql' ? 'MySQL (phpMyAdmin)' : 'Localhost File Store (set MYSQL_HOST & MYSQL_DATABASE in .env to switch to phpMyAdmin)'} · Media Storage: {bootstrapStatus.blobMode === 'vercel-blob' ? 'Vercel Blob API' : 'Localhost /uploads (set BLOB_READ_WRITE_TOKEN in .env for Vercel Blob API)'}
-                </p>
-              </div>
-              {sqlSchemaText && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    navigator.clipboard.writeText(sqlSchemaText);
-                    setCopiedSql(true);
-                    setTimeout(() => setCopiedSql(false), 2000);
-                  }}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-stone-100 border border-stone-200 rounded-lg hover:bg-stone-200 shrink-0"
-                >
-                  <Copy className="w-3.5 h-3.5" />
-                  <span>{copiedSql ? 'Copied SQL' : 'Copy phpMyAdmin SQL'}</span>
-                </button>
-              )}
-            </div>
-          </div>
+          <p className="text-xs text-stone-500">
+            Account records and uploaded media are stored in Turso Cloud.
+          </p>
         </div>
       )}
 
