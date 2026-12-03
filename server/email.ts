@@ -1,5 +1,11 @@
+import { readFile } from 'node:fs/promises';
 import { Resend } from 'resend';
 import type { EmailNotificationResult, ServiceSubmission } from '../src/types/portal.ts';
+
+interface EmailDetail {
+  label: string;
+  value: string;
+}
 
 function escapeHtml(value: string): string {
   return value.replace(/[&<>"']/g, (character) => {
@@ -18,7 +24,7 @@ async function sendEmail(
   to: string,
   subject: string,
   heading: string,
-  details: string[]
+  details: EmailDetail[]
 ): Promise<EmailNotificationResult> {
   const apiKey = process.env.RESEND_API_KEY?.trim();
   const from = process.env.RESEND_FROM_EMAIL?.trim();
@@ -31,17 +37,18 @@ async function sendEmail(
 
   try {
     const resend = new Resend(apiKey);
+    const ptcLogo = await readFile(new URL('../src/images/ptc logo.png', import.meta.url));
     const safeHeading = escapeHtml(heading);
     const detailRows = details
       .map(
-        (detail) =>
-          `<tr><td style="padding:7px 0;color:#17211f;font-size:15px;line-height:1.5"><strong>${escapeHtml(detail)}</strong></td></tr>`
+        ({ label, value }) =>
+          `<tr><td style="padding:10px 12px;border-left:4px solid #0A3933;background:#f0f7f5"><div style="color:#42635e;font-size:12px;line-height:1.4;font-weight:700;text-transform:uppercase;letter-spacing:.04em">${escapeHtml(label)}</div><div style="padding-top:2px;color:#17211f;font-size:15px;line-height:1.5;font-weight:700;overflow-wrap:anywhere">${escapeHtml(value)}</div></td></tr><tr><td style="height:8px;font-size:0;line-height:0">&nbsp;</td></tr>`
       )
       .join('');
     const text = [
       heading,
       '',
-      ...details.map((detail) => `- ${detail}`),
+      ...details.map((detail) => `${detail.label}: ${detail.value}`),
       '',
       'Pateros Technological College · CESSCA',
     ].join('\n');
@@ -50,7 +57,13 @@ async function sendEmail(
       to,
       subject,
       text,
-      html: `<div style="margin:0;padding:24px 12px;background:#f5f5f4;font-family:Arial,Helvetica,sans-serif;color:#17211f"><table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0"><tr><td align="center"><table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="max-width:600px;background:#ffffff;border:1px solid #e7e5e4;border-radius:12px;overflow:hidden"><tr><td style="padding:22px 24px;background:#0A3933;color:#ffffff"><h1 style="margin:0;font-size:21px;line-height:1.35;font-weight:700;color:#ffffff"><strong>${safeHeading}</strong></h1></td></tr><tr><td style="padding:20px 24px"><table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0">${detailRows}</table><p style="margin:20px 0 0;padding-top:14px;border-top:1px solid #e7e5e4;color:#57534e;font-size:13px;line-height:1.5"><strong>Pateros Technological College · CESSCA</strong></p></td></tr></table></td></tr></table></div>`,
+      attachments: [{
+        filename: 'ptc-logo.png',
+        content: ptcLogo,
+        contentType: 'image/png',
+        contentId: 'ptc-college-logo',
+      }],
+      html: `<div style="margin:0;padding:24px 12px;background:#f5f5f4;font-family:Arial,Helvetica,sans-serif;color:#17211f"><table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0"><tr><td align="center"><table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="max-width:600px;background:#ffffff;border:1px solid #d5e3df;border-radius:12px;overflow:hidden"><tr><td style="padding:16px 22px;background:#0A3933;color:#ffffff"><table role="presentation" cellspacing="0" cellpadding="0" border="0"><tr><td valign="middle" style="width:44px;height:44px"><img src="cid:ptc-college-logo" width="44" height="44" alt="PTC logo" style="display:block;width:44px;height:44px;object-fit:contain"></td><td style="padding-left:12px;color:#ffffff;font-size:17px;line-height:1.35;font-weight:700;letter-spacing:.04em">PATEROS TECHNOLOGICAL COLLEGE</td></tr></table></td></tr><tr><td style="padding:22px 24px 8px"><h1 style="margin:0;color:#0A3933;font-size:21px;line-height:1.35;font-weight:700">${safeHeading}</h1></td></tr><tr><td style="padding:12px 24px 22px"><table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0">${detailRows}</table><p style="margin:12px 0 0;padding-top:14px;border-top:1px solid #d5e3df;color:#42635e;font-size:13px;line-height:1.5;font-weight:700">Pateros Technological College · CESSCA</p></td></tr></table></td></tr></table></div>`,
     });
     if (result.error) {
       console.error('Resend email delivery failed:', result.error.message);
@@ -80,11 +93,14 @@ export function sendRequestConfirmation(
     `Request received: ${appointment.referenceCode}`,
     'We received your request',
     [
-      `Reference: ${appointment.referenceCode}`,
-      `Service: ${appointment.serviceName}`,
-      `Department: ${appointment.department}`,
-      `Preferred schedule: ${appointment.preferredDate || 'Not specified'} ${appointment.preferredTime}`,
-      `Status: ${appointment.status}`,
+      { label: 'Request Status', value: appointment.status },
+      { label: 'Reference No.', value: appointment.referenceCode },
+      { label: 'Service', value: appointment.serviceName },
+      { label: 'Department', value: appointment.department },
+      {
+        label: 'Preferred Schedule',
+        value: `${appointment.preferredDate || 'Not specified'} ${appointment.preferredTime}`.trim(),
+      },
     ]
   );
 }
@@ -98,12 +114,16 @@ export function sendNewRequestNotification(
     `New application received: ${appointment.referenceCode}`,
     'A new service request was submitted',
     [
-      `Reference: ${appointment.referenceCode}`,
-      `Applicant: ${appointment.applicantName}`,
-      `Applicant email: ${appointment.applicantEmail}`,
-      `Service: ${appointment.serviceName}`,
-      `Department: ${appointment.department}`,
-      `Preferred schedule: ${appointment.preferredDate || 'Not specified'} ${appointment.preferredTime}`,
+      { label: 'Request Status', value: appointment.status },
+      { label: 'Reference No.', value: appointment.referenceCode },
+      { label: 'Applicant', value: appointment.applicantName },
+      { label: 'Applicant Email', value: appointment.applicantEmail },
+      { label: 'Service', value: appointment.serviceName },
+      { label: 'Department', value: appointment.department },
+      {
+        label: 'Preferred Schedule',
+        value: `${appointment.preferredDate || 'Not specified'} ${appointment.preferredTime}`.trim(),
+      },
     ]
   );
 }
@@ -112,16 +132,21 @@ export function sendRequestStatusUpdate(
   appointment: ServiceSubmission
 ): Promise<EmailNotificationResult> {
   const details = [
-    `Reference: ${appointment.referenceCode}`,
-    `Service: ${appointment.serviceName}`,
-    `New status: ${appointment.status}`,
+    { label: 'Request Status', value: appointment.status },
+    { label: 'Reference No.', value: appointment.referenceCode },
+    { label: 'Service', value: appointment.serviceName },
   ];
   if (appointment.preferredDate || appointment.preferredTime) {
     details.push(
-      `Schedule: ${appointment.preferredDate || 'Date not specified'} ${appointment.preferredTime}`
+      {
+        label: 'Schedule',
+        value: `${appointment.preferredDate || 'Date not specified'} ${appointment.preferredTime}`.trim(),
+      }
     );
   }
-  if (appointment.adminNotes) details.push(`Office remarks: ${appointment.adminNotes}`);
+  if (appointment.adminNotes) {
+    details.push({ label: 'Office Remarks', value: appointment.adminNotes });
+  }
 
   return sendEmail(
     appointment.applicantEmail,
