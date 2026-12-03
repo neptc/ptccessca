@@ -8,6 +8,7 @@ import {
   CULTURE_GROUPS,
   SCHOLARSHIP_TYPES,
   SPORTS_OPTIONS,
+  getAdminPortal,
   type AdminDepartment,
   type MedicineItem,
   type PlumagePost,
@@ -105,6 +106,30 @@ export function ServicePortals({
   }, [user]);
 
   useEffect(() => {
+    if (user?.role !== 'admin' || getAdminPortal(user.department) !== portal) return;
+    if (
+      portal === 'cessca' &&
+      [
+        'Admission Center',
+        'Scholarship Program',
+        'Guidance',
+        'Discipline',
+        'Alumni Center',
+        'Clinic Center',
+        'Good Moral',
+      ].includes(user.department)
+    ) {
+      setCesscaOffice(user.department as CesscaOffice);
+    }
+    if (portal === 'organizations') {
+      if (user.department === 'Organizations') setSelectedOrg('U.G');
+      else if (['SSC', 'JPCS', 'Plumage'].includes(user.department)) {
+        setSelectedOrg(user.department as OrganizationName);
+      }
+    }
+  }, [portal, user]);
+
+  useEffect(() => {
     setConfirmedRef(null);
     setSubmitError('');
   }, [portal, cesscaOffice, selectedOrg, plumageMode]);
@@ -133,11 +158,11 @@ export function ServicePortals({
 
   const canManageClinic =
     user?.role === 'super_admin' ||
-    (user?.role === 'admin' && (user.department === 'All' || user.department === 'Clinic Center'));
+    (user?.role === 'admin' && user.department === 'Clinic Center');
 
   const canManagePlumage =
     user?.role === 'super_admin' ||
-    (user?.role === 'admin' && (user.department === 'All' || user.department === 'Plumage'));
+    (user?.role === 'admin' && user.department === 'Plumage');
 
   function resolveSubmissionMetadata(): {
     division: ServiceSubmission['division'];
@@ -438,7 +463,9 @@ export function ServicePortals({
                     { id: 'Clinic Center', desc: 'Inpatient, Outpatient & Medicines' },
                     { id: 'Good Moral', desc: 'Certificate request & appointment' },
                   ] as const
-                ).map((item) => (
+                )
+                  .filter((item) => user?.role !== 'admin' || item.id === user.department)
+                  .map((item) => (
                   <button
                     key={item.id}
                     type="button"
@@ -538,7 +565,15 @@ export function ServicePortals({
                     { id: 'ATHLETES', desc: 'Organization service request' },
                     { id: 'IMAGE', desc: 'Organization service request' },
                   ] as const
-                ).map((org) => (
+                )
+                  .filter((org) => {
+                    if (user?.role !== 'admin') return true;
+                    if (user.department === 'Organizations') {
+                      return !['SSC', 'JPCS', 'Plumage'].includes(org.id);
+                    }
+                    return org.id === user.department;
+                  })
+                  .map((org) => (
                   <button
                     key={org.id}
                     type="button"

@@ -118,7 +118,7 @@ export function ProfileAndConsole({
           }
           setEditingNotes(notesMap);
         })
-        .catch(() => {})
+        .catch((err) => setProfileErr((err as Error).message))
         .finally(() => setLoadingQueue(false));
     }
     if (consoleTab === 'accounts' && isSuperAdmin) {
@@ -128,7 +128,7 @@ export function ProfileAndConsole({
           setAccounts(uRes.users);
           setSqlSchemaText(sRes.sql);
         })
-        .catch(() => {})
+        .catch((err) => setProfileErr((err as Error).message))
         .finally(() => setLoadingAccounts(false));
     }
   }, [consoleTab, isSuperAdmin, token]);
@@ -520,6 +520,12 @@ export function ProfileAndConsole({
             )}
           </div>
 
+          {profileErr && (
+            <p className="text-sm text-red-700" role="alert">
+              {profileErr}
+            </p>
+          )}
+
           {loadingQueue ? (
             <p className="text-xs text-stone-500 py-6">Loading submissions...</p>
           ) : filteredAppointments.length === 0 ? (
@@ -618,6 +624,11 @@ export function ProfileAndConsole({
       {/* Tab 3: Super Admin Accounts & phpMyAdmin Schema */}
       {consoleTab === 'accounts' && isSuperAdmin && (
         <div className="space-y-6">
+          {profileErr && (
+            <p className="text-sm text-red-700" role="alert">
+              {profileErr}
+            </p>
+          )}
           <form
             onSubmit={handleCreateAccount}
             className="bg-white border border-stone-200 rounded-xl p-6 space-y-4"
@@ -627,7 +638,7 @@ export function ProfileAndConsole({
                 Create Admin or User Account
               </h3>
               <p className="text-xs text-stone-500 mt-0.5">
-                Provision department Admins (Guidance counselors, Clinic, Sports, SSC, JPCS, Plumage) stored in the MySQL/phpMyAdmin users table.
+                Assign each Admin to one department; their console and management permissions are limited to that function.
               </p>
             </div>
 
@@ -677,7 +688,11 @@ export function ProfileAndConsole({
                 </label>
                 <select
                   value={newRole}
-                  onChange={(e) => setNewRole(e.target.value as UserRole)}
+                  onChange={(e) => {
+                    const role = e.target.value as UserRole;
+                    setNewRole(role);
+                    if (role === 'admin' && newDept === 'All') setNewDept('Guidance');
+                  }}
                   className="w-full px-3 py-2 text-sm bg-white border border-stone-300 rounded-lg"
                 >
                   <option value="admin">Department Admin</option>
@@ -696,7 +711,7 @@ export function ProfileAndConsole({
                   onChange={(e) => setNewDept(e.target.value as AdminDepartment)}
                   className="w-full px-3 py-2 text-sm bg-white border border-stone-300 rounded-lg"
                 >
-                  {ADMIN_DEPARTMENTS.map((d) => (
+                  {ADMIN_DEPARTMENTS.filter((d) => newRole !== 'admin' || d !== 'All').map((d) => (
                     <option key={d} value={d}>
                       {d}
                     </option>

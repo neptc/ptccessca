@@ -23,6 +23,7 @@ import {
   deleteAnnouncement,
   deleteMedicine,
   deleteUser,
+  findAnnouncementById,
   findAppointmentById,
   findUserById,
   findUserByIdentifier,
@@ -49,6 +50,7 @@ import {
   type PlumagePost,
   type ServiceSubmission,
   type UserRole,
+  canManageAnnouncementCategory,
 } from './src/types/portal.ts';
 
 dotenv.config();
@@ -99,7 +101,7 @@ function requireSuperAdmin(req: AuthedRequest, res: Response, next: NextFunction
 function canManageDepartment(user: StoredUser, department: AdminDepartment): boolean {
   if (user.role === 'super_admin') return true;
   if (user.role !== 'admin') return false;
-  return user.department === 'All' || user.department === department;
+  return user.department !== 'All' && user.department === department;
 }
 
 async function startServer() {
@@ -322,6 +324,13 @@ async function startServer() {
 
     const validRole: UserRole =
       role === 'super_admin' || role === 'admin' || role === 'user' ? role : 'admin';
+    if (
+      validRole === 'admin' &&
+      (!ADMIN_DEPARTMENTS.includes(department) || department === 'All')
+    ) {
+      res.status(400).json({ error: 'Assign each Department Admin to one specific department.' });
+      return;
+    }
     const validDept: AdminDepartment = ADMIN_DEPARTMENTS.includes(department) ? department : 'All';
 
     const byEmail = await findUserByIdentifier(email);
@@ -432,10 +441,22 @@ async function startServer() {
       res.status(400).json({ error: 'Title and summary are required.' });
       return;
     }
+    const resolvedCategory =
+      typeof category === 'string' && category.trim() ? category.trim() : 'CESSCA Advisory';
+    if (
+      !canManageAnnouncementCategory(
+        req.authUser!.role,
+        req.authUser!.department,
+        resolvedCategory
+      )
+    ) {
+      res.status(403).json({ error: 'You cannot publish announcements for this category.' });
+      return;
+    }
     const item = await createAnnouncement({
       id: `ann_${crypto.randomUUID()}`,
       title: title.trim(),
-      category: typeof category === 'string' && category.trim() ? category.trim() : 'CESSCA Advisory',
+      category: resolvedCategory,
       summary: summary.trim(),
       body: typeof body === 'string' ? body.trim() : summary.trim(),
       imageUrl: typeof imageUrl === 'string' && imageUrl.trim() ? sanitizeImageUrl(imageUrl) : '',
@@ -446,7 +467,24 @@ async function startServer() {
     res.status(201).json({ announcement: item });
   });
 
-  app.delete('/api/announcements/:id', requireAdminOrSuper, async (req, res) => {
+  app.delete('/api/announcements/:id', requireAdminOrSuper, async (req: AuthedRequest, res) => {
+    if (req.authUser!.role !== 'super_admin') {
+      const announcement = await findAnnouncementById(String(req.params.id));
+      if (!announcement) {
+        res.status(404).json({ error: 'Announcement not found.' });
+        return;
+      }
+      if (
+        !canManageAnnouncementCategory(
+          req.authUser!.role,
+          req.authUser!.department,
+          announcement.category
+        )
+      ) {
+        res.status(403).json({ error: 'You cannot delete announcements for this category.' });
+        return;
+      }
+    }
     const ok = await deleteAnnouncement(String(req.params.id));
     if (!ok) {
       res.status(404).json({ error: 'Announcement not found.' });
@@ -459,11 +497,15 @@ async function startServer() {
   app.get('/api/appointments', requireAuth, async (req: AuthedRequest, res) => {
     const user = req.authUser!;
     const all = await listAppointments();
-    if (user.role === 'super_admin' || (user.role === 'admin' && user.department === 'All')) {
+    if (user.role === 'super_admin') {
       res.json({ appointments: all });
       return;
     }
     if (user.role === 'admin') {
+      if (user.department === 'All' || !ADMIN_DEPARTMENTS.includes(user.department)) {
+        res.status(403).json({ error: 'This Admin account must be assigned to one department.' });
+        return;
+      }
       res.json({
         appointments: all.filter((item) => item.department === user.department),
       });
@@ -692,8 +734,34 @@ async function startServer() {
 
   // Media upload via Vercel Blob API (or localhost /uploads fallback)
   app.post('/api/upload', requireAuth, async (req: AuthedRequest, res) => {
+    const folder = typeof req.body?.folder === 'string' ? req.body.folder : 'media';
+    const user = req.authUser!;
+    const canUploadAnnouncementImage =
+      user.role === 'super_admin' ||
+      [
+        'Admission Center',
+        'Scholarship Program',
+        'Guidance & Discipline',
+        'Alumni & Clinic',
+        'Sports',
+        'Culture and the Arts',
+        'Student Organizations',
+      ].some((category) =>
+        canManageAnnouncementCategory(user.role, user.department, category)
+      );
+    if (
+      !['avatars', 'attachments', 'announcements', 'plumage', 'ptc-banner'].includes(folder) ||
+      (folder === 'announcements' && !canUploadAnnouncementImage) ||
+      (folder === 'plumage' &&
+        user.role === 'admin' &&
+        !canManageDepartment(user, 'Plumage')) ||
+      (folder === 'ptc-banner' && user.role !== 'super_admin')
+    ) {
+      res.status(403).json({ error: 'You do not have permission to upload files for this feature.' });
+      return;
+    }
     try {
-      const { filename, contentType, base64Data, folder } = req.body ?? {};
+      const { filename, contentType, base64Data } = req.body ?? {};
       if (
         typeof filename !== 'string' ||
         typeof contentType !== 'string' ||
@@ -710,7 +778,7 @@ async function startServer() {
         filename,
         contentType,
         buffer,
-        folder: typeof folder === 'string' ? folder : 'media',
+        folder,
       });
       res.status(201).json(result);
     } catch (err) {

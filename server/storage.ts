@@ -490,6 +490,29 @@ export async function createAnnouncement(item: AnnouncementItem): Promise<Announ
   return item;
 }
 
+export async function findAnnouncementById(id: string): Promise<AnnouncementItem | null> {
+  if (mysqlReady && pool) {
+    const [rows] = await pool.execute<mysql.RowDataPacket[]>(
+      'SELECT * FROM announcements WHERE id = ? LIMIT 1',
+      [id]
+    );
+    const row = rows[0];
+    if (!row) return null;
+    return {
+      id: String(row.id),
+      title: String(row.title),
+      category: String(row.category),
+      summary: String(row.summary),
+      body: String(row.body),
+      imageUrl: String(row.image_url || ''),
+      authorId: String(row.author_id),
+      authorName: String(row.author_name),
+      publishedAt: new Date(row.published_at).toISOString(),
+    };
+  }
+  return readLocalDb().announcements.find((item) => item.id === id) ?? null;
+}
+
 export async function deleteAnnouncement(id: string): Promise<boolean> {
   if (mysqlReady && pool) {
     const [res] = await pool.execute<mysql.ResultSetHeader>(

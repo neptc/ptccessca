@@ -1,5 +1,5 @@
 import type { MainTab } from './TopBar';
-import type { UserProfile } from '../types/portal';
+import { getAdminPortal, type UserProfile } from '../types/portal';
 
 interface ServiceTabsBarProps {
   activeTab: MainTab;
@@ -32,11 +32,21 @@ export function ServiceTabsBar({
     });
   }
 
+  const visibleTabs =
+    user?.role === 'admin'
+      ? tabs.filter(
+          (tab) =>
+            tab.id === 'homepage' ||
+            tab.id === 'profile' ||
+            tab.id === getAdminPortal(user.department)
+        )
+      : tabs;
+
   return (
     <section aria-label="Tabs for services" className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pb-6">
       <div className="overflow-x-auto border-b border-white/20 pb-1">
         <div className="mx-auto flex w-max min-w-full justify-center items-center gap-2">
-          {tabs.map((tab) => {
+          {visibleTabs.map((tab) => {
             const isActive = activeTab === tab.id;
             return (
               <button

@@ -1,7 +1,11 @@
-import { useRef, useState, type ChangeEvent, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import { ChevronLeft, ChevronRight, ImagePlus, Plus, Trash2, X } from 'lucide-react';
 import { api } from '../lib/api';
-import type { AnnouncementItem, UserProfile } from '../types/portal';
+import {
+  canManageAnnouncementCategory,
+  type AnnouncementItem,
+  type UserProfile,
+} from '../types/portal';
 
 interface AnnouncementsSectionProps {
   announcements: AnnouncementItem[];
@@ -38,7 +42,31 @@ export function AnnouncementsSection({
   const [loadMoreError, setLoadMoreError] = useState('');
   const [error, setError] = useState('');
 
-  const canManage = user?.role === 'super_admin' || user?.role === 'admin';
+  const announcementCategories = useMemo(
+    () =>
+      [
+        'CESSCA Advisory',
+        'Admission Center',
+        'Scholarship Program',
+        'Guidance & Discipline',
+        'Alumni & Clinic',
+        'Sports',
+        'Culture and the Arts',
+        'Student Organizations',
+      ].filter((item) =>
+        user
+          ? canManageAnnouncementCategory(user.role, user.department, item)
+          : false
+      ),
+    [user]
+  );
+  const canManage = announcementCategories.length > 0;
+
+  useEffect(() => {
+    if (user?.role === 'admin' && !announcementCategories.includes(category)) {
+      setCategory(announcementCategories[0] ?? '');
+    }
+  }, [announcementCategories, category, user?.role]);
 
   function slideAnnouncements(direction: 'previous' | 'next') {
     const track = announcementsTrackRef.current;
@@ -134,6 +162,13 @@ export function AnnouncementsSection({
     }
   }
 
+  function canDelete(item: AnnouncementItem): boolean {
+    return Boolean(
+      user &&
+        canManageAnnouncementCategory(user.role, user.department, item.category)
+    );
+  }
+
   async function handleLoadMore() {
     setLoadingMore(true);
     setLoadMoreError('');
@@ -198,14 +233,11 @@ export function AnnouncementsSection({
                 onChange={(e) => setCategory(e.target.value)}
                 className="w-full px-3 py-2 text-sm border border-stone-300 rounded-lg bg-white focus:outline-none focus:border-emerald-900"
               >
-                <option value="CESSCA Advisory">CESSCA Advisory</option>
-                <option value="Admission Center">Admission Center</option>
-                <option value="Scholarship Program">Scholarship Program</option>
-                <option value="Guidance & Discipline">Guidance &amp; Discipline</option>
-                <option value="Alumni & Clinic">Alumni &amp; Clinic</option>
-                <option value="Sports">Sports</option>
-                <option value="Culture and the Arts">Culture and the Arts</option>
-                <option value="Student Organizations">Student Organizations</option>
+                {announcementCategories.map((item) => (
+                  <option key={item} value={item}>
+                    {item}
+                  </option>
+                ))}
               </select>
             </div>
           </div>
@@ -384,7 +416,7 @@ export function AnnouncementsSection({
                   >
                     Read Full Notice
                   </button>
-                  {canManage && (
+                  {canDelete(item) && (
                     <button
                       type="button"
                       onClick={() => handleDelete(item.id)}

@@ -16,6 +16,53 @@ export type AdminDepartment =
   | 'JPCS'
   | 'Plumage';
 
+export type AdminPortal = 'cessca' | 'sports' | 'culture' | 'organizations';
+
+const ANNOUNCEMENT_CATEGORY_DEPARTMENTS: Record<string, AdminDepartment[]> = {
+  'Admission Center': ['Admission Center'],
+  'Scholarship Program': ['Scholarship Program'],
+  'Guidance & Discipline': ['Guidance', 'Discipline'],
+  'Alumni & Clinic': ['Alumni Center', 'Clinic Center'],
+  Sports: ['Sports'],
+  'Culture and the Arts': ['Culture and the Arts'],
+  'Student Organizations': ['Organizations', 'SSC', 'JPCS', 'Plumage'],
+};
+
+export function getAdminPortal(department: AdminDepartment): AdminPortal | null {
+  if (
+    [
+      'Admission Center',
+      'Scholarship Program',
+      'Guidance',
+      'Discipline',
+      'Alumni Center',
+      'Clinic Center',
+      'Good Moral',
+    ].includes(department)
+  ) {
+    return 'cessca';
+  }
+  if (department === 'Sports') return 'sports';
+  if (department === 'Culture and the Arts') return 'culture';
+  if (['Organizations', 'SSC', 'JPCS', 'Plumage'].includes(department)) {
+    return 'organizations';
+  }
+  return null;
+}
+
+export function canManageAnnouncementCategory(
+  role: UserRole,
+  department: AdminDepartment,
+  category: string
+): boolean {
+  if (role === 'super_admin') return true;
+  return (
+    role === 'admin' &&
+    department !== 'All' &&
+    ANNOUNCEMENT_CATEGORY_DEPARTMENTS[category]?.includes(department) === true
+  );
+}
+
 export interface UserProfile {
   id: string;
   username: string;
