@@ -1,0 +1,6 @@
+{
+  "name": "PTC CESSCA Portal",
+  "description": "Pateros Technological College — Center for Student Services, Sports, Culture, and the Arts localhost portal.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

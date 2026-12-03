@@ -1,0 +1,705 @@
+import crypto from 'crypto';
+import fs from 'fs';
+import path from 'path';
+import dotenv from 'dotenv';
+import express, { type NextFunction, type Request, type Response } from 'express';
+import { createServer as createViteServer } from 'vite';
+import {
+  hashPassword,
+  sanitizeImageUrl,
+  signSessionToken,
+  toPublicUser,
+  verifyPassword,
+  verifySessionToken,
+  type StoredUser,
+} from './server/auth.ts';
+import {
+  countSuperAdmins,
+  createAnnouncement,
+  createAppointment,
+  createMedicine,
+  createPlumagePost,
+  createUser,
+  deleteAnnouncement,
+  deleteMedicine,
+  deleteUser,
+  findAppointmentById,
+  findUserById,
+  findUserByIdentifier,
+  getSiteSettings,
+  getStorageCapabilities,
+  initStorage,
+  listAnnouncements,
+  listAppointments,
+  listMedicines,
+  listPlumagePosts,
+  listUsers,
+  LOCAL_UPLOAD_DIR,
+  saveSiteSettings,
+  saveUploadedBlob,
+  updateAppointmentStatus,
+  updateMedicine,
+  updatePlumagePostStatus,
+  updateUser,
+} from './server/storage.ts';
+import {
+  ADMIN_DEPARTMENTS,
+  type AdminDepartment,
+  type AppointmentStatus,
+  type PlumagePost,
+  type ServiceSubmission,
+  type UserRole,
+} from './src/types/portal.ts';
+
+dotenv.config();
+
+interface AuthedRequest extends Request {
+  authUser?: StoredUser;
+}
+
+async function attachOptionalUser(req: AuthedRequest, _res: Response, next: NextFunction) {
+  const header = req.headers.authorization;
+  if (header && header.startsWith('Bearer ')) {
+    const token = header.slice(7).trim();
+    const payload = verifySessionToken(token);
+    if (payload) {
+      const user = await findUserById(payload.uid);
+      if (user) {
+        req.authUser = user;
+      }
+    }
+  }
+  next();
+}
+
+function requireAuth(req: AuthedRequest, res: Response, next: NextFunction) {
+  if (!req.authUser) {
+    res.status(401).json({ error: 'Authentication required.' });
+    return;
+  }
+  next();
+}
+
+function requireAdminOrSuper(req: AuthedRequest, res: Response, next: NextFunction) {
+  if (!req.authUser || (req.authUser.role !== 'admin' && req.authUser.role !== 'super_admin')) {
+    res.status(403).json({ error: 'Admin or Super Admin access required.' });
+    return;
+  }
+  next();
+}
+
+function requireSuperAdmin(req: AuthedRequest, res: Response, next: NextFunction) {
+  if (!req.authUser || req.authUser.role !== 'super_admin') {
+    res.status(403).json({ error: 'CESSCA Super Admin access required.' });
+    return;
+  }
+  next();
+}
+
+function canManageDepartment(user: StoredUser, department: AdminDepartment): boolean {
+  if (user.role === 'super_admin') return true;
+  if (user.role !== 'admin') return false;
+  return user.department === 'All' || user.department === department;
+}
+
+async function startServer() {
+  await initStorage();
+
+  const app = express();
+  app.use(express.json({ limit: '12mb' }));
+  app.use(attachOptionalUser);
+
+  // Serve confined local uploads safely when Vercel Blob token isn't configured
+  app.get('/uploads/:folder/:filename', (req, res) => {
+    const safeFolder = String(req.params.folder || '').replace(/[^a-zA-Z0-9_-]/g, '');
+    const safeFile = path.basename(String(req.params.filename || ''));
+    const targetPath = path.resolve(LOCAL_UPLOAD_DIR, safeFolder, safeFile);
+    if (!targetPath.startsWith(LOCAL_UPLOAD_DIR + path.sep) || !fs.existsSync(targetPath)) {
+      res.status(404).send('Not found');
+      return;
+    }
+    res.sendFile(targetPath);
+  });
+
+  // Bootstrap & storage mode status
+  app.get('/api/bootstrap/status', async (_req, res) => {
+    const superAdminCount = await countSuperAdmins();
+    const caps = getStorageCapabilities();
+    res.json({
+      hasSuperAdmin: superAdminCount > 0,
+      ...caps,
+    });
+  });
+
+  // One-time Super Admin claim (locks once first CESSCA Super Admin exists)
+  app.post('/api/auth/claim-super-admin', async (req, res) => {
+    const superAdminCount = await countSuperAdmins();
+    if (superAdminCount > 0) {
+      res.status(409).json({ error: 'CESSCA Super Admin account is already claimed. Please sign in.' });
+      return;
+    }
+    const { fullName, username, email, password, title } = req.body ?? {};
+    if (
+      typeof fullName !== 'string' ||
+      typeof username !== 'string' ||
+      typeof email !== 'string' ||
+      typeof password !== 'string' ||
+      !fullName.trim() ||
+      !username.trim() ||
+      !email.trim() ||
+      password.length < 8
+    ) {
+      res.status(400).json({ error: 'Provide full name, username, valid email, and password (min 8 chars).' });
+      return;
+    }
+
+    const existing = await findUserByIdentifier(email);
+    const existingUsername = await findUserByIdentifier(username);
+    if (existing || existingUsername) {
+      res.status(409).json({ error: 'Email or username already exists.' });
+      return;
+    }
+
+    const user: StoredUser = {
+      id: `usr_${crypto.randomUUID()}`,
+      username: username.trim(),
+      email: email.trim().toLowerCase(),
+      passwordHash: hashPassword(password),
+      fullName: fullName.trim(),
+      role: 'super_admin',
+      department: 'All',
+      title: typeof title === 'string' && title.trim() ? title.trim() : 'CESSCA Super Administrator',
+      studentOrEmployeeId: 'CESSCA-001',
+      avatarUrl: '',
+      officeHours: 'Mon–Fri, 8:00 AM – 5:00 PM',
+      bio: 'Center for Student Services, Sports, Culture, and the Arts — Pateros Technological College.',
+      createdAt: new Date().toISOString(),
+    };
+
+    await createUser(user);
+    const token = signSessionToken(user);
+    res.status(201).json({ token, user: toPublicUser(user) });
+  });
+
+  // Standard User (Student / Applicant / Alumni) registration
+  app.post('/api/auth/register', async (req, res) => {
+    const { fullName, username, email, password, studentOrEmployeeId } = req.body ?? {};
+    if (
+      typeof fullName !== 'string' ||
+      typeof username !== 'string' ||
+      typeof email !== 'string' ||
+      typeof password !== 'string' ||
+      !fullName.trim() ||
+      !username.trim() ||
+      !email.trim() ||
+      password.length < 6
+    ) {
+      res.status(400).json({ error: 'Full name, username, email, and password (min 6 chars) are required.' });
+      return;
+    }
+
+    const byEmail = await findUserByIdentifier(email);
+    const byUsername = await findUserByIdentifier(username);
+    if (byEmail || byUsername) {
+      res.status(409).json({ error: 'An account with that email or username already exists.' });
+      return;
+    }
+
+    const user: StoredUser = {
+      id: `usr_${crypto.randomUUID()}`,
+      username: username.trim(),
+      email: email.trim().toLowerCase(),
+      passwordHash: hashPassword(password),
+      fullName: fullName.trim(),
+      role: 'user',
+      department: 'All',
+      title: 'PTC Student / Applicant',
+      studentOrEmployeeId: typeof studentOrEmployeeId === 'string' ? studentOrEmployeeId.trim() : '',
+      avatarUrl: '',
+      officeHours: '',
+      bio: '',
+      createdAt: new Date().toISOString(),
+    };
+
+    await createUser(user);
+    const token = signSessionToken(user);
+    res.status(201).json({ token, user: toPublicUser(user) });
+  });
+
+  // Sign In
+  app.post('/api/auth/login', async (req, res) => {
+    const { identifier, password } = req.body ?? {};
+    if (typeof identifier !== 'string' || typeof password !== 'string' || !identifier.trim() || !password) {
+      res.status(400).json({ error: 'Username or email and password are required.' });
+      return;
+    }
+
+    const user = await findUserByIdentifier(identifier);
+    if (!user || !verifyPassword(password, user.passwordHash)) {
+      res.status(401).json({ error: 'Invalid credentials.' });
+      return;
+    }
+
+    const token = signSessionToken(user);
+    res.json({ token, user: toPublicUser(user) });
+  });
+
+  // Current user profile
+  app.get('/api/auth/me', requireAuth, (req: AuthedRequest, res) => {
+    res.json({ user: toPublicUser(req.authUser!) });
+  });
+
+  // Update own profile (User, Admin, Super Admin)
+  app.patch('/api/profile', requireAuth, async (req: AuthedRequest, res) => {
+    const current = req.authUser!;
+    const { fullName, title, studentOrEmployeeId, avatarUrl, officeHours, bio, currentPassword, newPassword } =
+      req.body ?? {};
+
+    const patch: Partial<StoredUser> = {};
+    if (typeof fullName === 'string' && fullName.trim()) patch.fullName = fullName.trim();
+    if (typeof title === 'string') patch.title = title.trim();
+    if (typeof studentOrEmployeeId === 'string') patch.studentOrEmployeeId = studentOrEmployeeId.trim();
+    if (typeof officeHours === 'string') patch.officeHours = officeHours.trim();
+    if (typeof bio === 'string') patch.bio = bio.trim();
+    if (typeof avatarUrl === 'string') {
+      patch.avatarUrl = avatarUrl.trim() ? sanitizeImageUrl(avatarUrl) : '';
+    }
+
+    if (typeof newPassword === 'string' && newPassword.length > 0) {
+      if (newPassword.length < 6) {
+        res.status(400).json({ error: 'New password must be at least 6 characters.' });
+        return;
+      }
+      if (typeof currentPassword !== 'string' || !verifyPassword(currentPassword, current.passwordHash)) {
+        res.status(400).json({ error: 'Current password is incorrect.' });
+        return;
+      }
+      patch.passwordHash = hashPassword(newPassword);
+    }
+
+    const updated = await updateUser(current.id, patch);
+    if (!updated) {
+      res.status(404).json({ error: 'Profile not found.' });
+      return;
+    }
+    res.json({ user: toPublicUser(updated) });
+  });
+
+  // Super Admin: manage Admins & Users (mirrors phpMyAdmin users table)
+  app.get('/api/users', requireSuperAdmin, async (_req, res) => {
+    const all = await listUsers();
+    res.json({ users: all.map(toPublicUser) });
+  });
+
+  app.post('/api/users', requireSuperAdmin, async (req, res) => {
+    const { fullName, username, email, password, role, department, title, studentOrEmployeeId, officeHours } =
+      req.body ?? {};
+
+    if (
+      typeof fullName !== 'string' ||
+      typeof username !== 'string' ||
+      typeof email !== 'string' ||
+      typeof password !== 'string' ||
+      !fullName.trim() ||
+      !username.trim() ||
+      !email.trim() ||
+      password.length < 6
+    ) {
+      res.status(400).json({ error: 'Provide full name, username, email, and password (min 6 chars).' });
+      return;
+    }
+
+    const validRole: UserRole =
+      role === 'super_admin' || role === 'admin' || role === 'user' ? role : 'admin';
+    const validDept: AdminDepartment = ADMIN_DEPARTMENTS.includes(department) ? department : 'All';
+
+    const byEmail = await findUserByIdentifier(email);
+    const byUsername = await findUserByIdentifier(username);
+    if (byEmail || byUsername) {
+      res.status(409).json({ error: 'Email or username already exists.' });
+      return;
+    }
+
+    const newUser: StoredUser = {
+      id: `usr_${crypto.randomUUID()}`,
+      username: username.trim(),
+      email: email.trim().toLowerCase(),
+      passwordHash: hashPassword(password),
+      fullName: fullName.trim(),
+      role: validRole,
+      department: validDept,
+      title: typeof title === 'string' ? title.trim() : validRole === 'admin' ? `${validDept} Admin` : 'Student',
+      studentOrEmployeeId: typeof studentOrEmployeeId === 'string' ? studentOrEmployeeId.trim() : '',
+      avatarUrl: '',
+      officeHours: typeof officeHours === 'string' ? officeHours.trim() : '',
+      bio: '',
+      createdAt: new Date().toISOString(),
+    };
+
+    await createUser(newUser);
+    res.status(201).json({ user: toPublicUser(newUser) });
+  });
+
+  app.delete('/api/users/:id', requireSuperAdmin, async (req: AuthedRequest, res) => {
+    const targetId = String(req.params.id);
+    if (targetId === req.authUser!.id) {
+      res.status(400).json({ error: 'You cannot delete your own active Super Admin account.' });
+      return;
+    }
+    const ok = await deleteUser(targetId);
+    if (!ok) {
+      res.status(404).json({ error: 'User not found.' });
+      return;
+    }
+    res.json({ deleted: true });
+  });
+
+  // Site Settings (PTC Banner Picture, Mission, Vision)
+  app.get('/api/site', async (_req, res) => {
+    const settings = await getSiteSettings();
+    res.json({ settings });
+  });
+
+  app.put('/api/site', requireSuperAdmin, async (req: AuthedRequest, res) => {
+    const { ptcBannerUrl, ptcBannerCaption, missionText, visionText } = req.body ?? {};
+    const existing = await getSiteSettings();
+    const next = await saveSiteSettings({
+      ptcBannerUrl:
+        typeof ptcBannerUrl === 'string'
+          ? ptcBannerUrl.trim()
+            ? sanitizeImageUrl(ptcBannerUrl)
+            : ''
+          : existing.ptcBannerUrl,
+      ptcBannerCaption:
+        typeof ptcBannerCaption === 'string' ? ptcBannerCaption.trim() : existing.ptcBannerCaption,
+      missionText: typeof missionText === 'string' ? missionText.trim() : existing.missionText,
+      visionText: typeof visionText === 'string' ? visionText.trim() : existing.visionText,
+      updatedAt: new Date().toISOString(),
+      updatedBy: req.authUser!.fullName,
+    });
+    res.json({ settings: next });
+  });
+
+  // Announcements
+  app.get('/api/announcements', async (_req, res) => {
+    const announcements = await listAnnouncements();
+    res.json({ announcements });
+  });
+
+  app.post('/api/announcements', requireAdminOrSuper, async (req: AuthedRequest, res) => {
+    const { title, category, summary, body, imageUrl } = req.body ?? {};
+    if (typeof title !== 'string' || !title.trim() || typeof summary !== 'string' || !summary.trim()) {
+      res.status(400).json({ error: 'Title and summary are required.' });
+      return;
+    }
+    const item = await createAnnouncement({
+      id: `ann_${crypto.randomUUID()}`,
+      title: title.trim(),
+      category: typeof category === 'string' && category.trim() ? category.trim() : 'CESSCA Advisory',
+      summary: summary.trim(),
+      body: typeof body === 'string' ? body.trim() : summary.trim(),
+      imageUrl: typeof imageUrl === 'string' && imageUrl.trim() ? sanitizeImageUrl(imageUrl) : '',
+      authorId: req.authUser!.id,
+      authorName: req.authUser!.fullName,
+      publishedAt: new Date().toISOString(),
+    });
+    res.status(201).json({ announcement: item });
+  });
+
+  app.delete('/api/announcements/:id', requireAdminOrSuper, async (req, res) => {
+    const ok = await deleteAnnouncement(String(req.params.id));
+    if (!ok) {
+      res.status(404).json({ error: 'Announcement not found.' });
+      return;
+    }
+    res.json({ deleted: true });
+  });
+
+  // Appointments & Service Submissions
+  app.get('/api/appointments', requireAuth, async (req: AuthedRequest, res) => {
+    const user = req.authUser!;
+    const all = await listAppointments();
+    if (user.role === 'super_admin' || (user.role === 'admin' && user.department === 'All')) {
+      res.json({ appointments: all });
+      return;
+    }
+    if (user.role === 'admin') {
+      res.json({
+        appointments: all.filter((item) => item.department === user.department),
+      });
+      return;
+    }
+    res.json({
+      appointments: all.filter((item) => item.applicantUserId === user.id),
+    });
+  });
+
+  app.post('/api/appointments', async (req: AuthedRequest, res) => {
+    const {
+      division,
+      department,
+      serviceName,
+      subOption,
+      counselorName,
+      applicantName,
+      applicantEmail,
+      studentId,
+      preferredDate,
+      preferredTime,
+      notes,
+      attachmentUrl,
+    } = req.body ?? {};
+
+    if (
+      typeof serviceName !== 'string' ||
+      !serviceName.trim() ||
+      typeof applicantName !== 'string' ||
+      !applicantName.trim() ||
+      typeof applicantEmail !== 'string' ||
+      !applicantEmail.trim()
+    ) {
+      res.status(400).json({ error: 'Service name, applicant name, and email are required.' });
+      return;
+    }
+
+    const validDivision: ServiceSubmission['division'] =
+      division === 'CESSCA Services' ||
+      division === 'Sports' ||
+      division === 'Culture and the Arts' ||
+      division === 'Other Services'
+        ? division
+        : 'CESSCA Services';
+
+    const validDept: AdminDepartment = ADMIN_DEPARTMENTS.includes(department) ? department : 'All';
+    const refCode = `PTC-${new Date().getFullYear()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
+
+    const created = await createAppointment({
+      id: `apt_${crypto.randomUUID()}`,
+      referenceCode: refCode,
+      division: validDivision,
+      department: validDept,
+      serviceName: serviceName.trim(),
+      subOption: typeof subOption === 'string' ? subOption.trim() : '',
+      counselorName: typeof counselorName === 'string' ? counselorName.trim() : '',
+      applicantUserId: req.authUser?.id ?? null,
+      applicantName: applicantName.trim(),
+      applicantEmail: applicantEmail.trim().toLowerCase(),
+      studentId: typeof studentId === 'string' ? studentId.trim() : '',
+      preferredDate: typeof preferredDate === 'string' ? preferredDate.trim() : '',
+      preferredTime: typeof preferredTime === 'string' ? preferredTime.trim() : '',
+      notes: typeof notes === 'string' ? notes.trim() : '',
+      attachmentUrl:
+        typeof attachmentUrl === 'string' && attachmentUrl.trim() ? sanitizeImageUrl(attachmentUrl) : '',
+      status: 'Pending',
+      adminNotes: '',
+      createdAt: new Date().toISOString(),
+    });
+
+    res.status(201).json({ appointment: created });
+  });
+
+  app.patch('/api/appointments/:id', requireAdminOrSuper, async (req: AuthedRequest, res) => {
+    const target = await findAppointmentById(String(req.params.id));
+    if (!target) {
+      res.status(404).json({ error: 'Submission not found.' });
+      return;
+    }
+    if (!canManageDepartment(req.authUser!, target.department)) {
+      res.status(403).json({ error: 'You do not have permission for this department.' });
+      return;
+    }
+
+    const { status, adminNotes } = req.body ?? {};
+    const validStatuses: AppointmentStatus[] = ['Pending', 'Approved', 'Scheduled', 'Completed', 'Declined'];
+    const nextStatus: AppointmentStatus = validStatuses.includes(status) ? status : target.status;
+    const nextNotes = typeof adminNotes === 'string' ? adminNotes.trim() : target.adminNotes;
+
+    const updated = await updateAppointmentStatus(target.id, nextStatus, nextNotes);
+    res.json({ appointment: updated });
+  });
+
+  // Clinic Center — Medicines Inventory
+  app.get('/api/medicines', async (_req, res) => {
+    const medicines = await listMedicines();
+    res.json({ medicines });
+  });
+
+  app.post('/api/medicines', requireAdminOrSuper, async (req: AuthedRequest, res) => {
+    if (!canManageDepartment(req.authUser!, 'Clinic Center')) {
+      res.status(403).json({ error: 'Clinic Center Admin or Super Admin access required.' });
+      return;
+    }
+    const { name, dosage, category, stockCount, unit, notes } = req.body ?? {};
+    if (typeof name !== 'string' || !name.trim()) {
+      res.status(400).json({ error: 'Medicine name is required.' });
+      return;
+    }
+    const item = await createMedicine({
+      id: `med_${crypto.randomUUID()}`,
+      name: name.trim(),
+      dosage: typeof dosage === 'string' ? dosage.trim() : '',
+      category: typeof category === 'string' ? category.trim() : 'General',
+      stockCount: Math.max(0, Number(stockCount) || 0),
+      unit: typeof unit === 'string' && unit.trim() ? unit.trim() : 'tablets',
+      notes: typeof notes === 'string' ? notes.trim() : '',
+      updatedAt: new Date().toISOString(),
+      updatedBy: req.authUser!.fullName,
+    });
+    res.status(201).json({ medicine: item });
+  });
+
+  app.patch('/api/medicines/:id', requireAdminOrSuper, async (req: AuthedRequest, res) => {
+    if (!canManageDepartment(req.authUser!, 'Clinic Center')) {
+      res.status(403).json({ error: 'Clinic Center Admin or Super Admin access required.' });
+      return;
+    }
+    const { name, dosage, category, stockCount, unit, notes } = req.body ?? {};
+    const updated = await updateMedicine(String(req.params.id), {
+      ...(typeof name === 'string' && name.trim() ? { name: name.trim() } : {}),
+      ...(typeof dosage === 'string' ? { dosage: dosage.trim() } : {}),
+      ...(typeof category === 'string' ? { category: category.trim() } : {}),
+      ...(stockCount !== undefined ? { stockCount: Math.max(0, Number(stockCount) || 0) } : {}),
+      ...(typeof unit === 'string' ? { unit: unit.trim() } : {}),
+      ...(typeof notes === 'string' ? { notes: notes.trim() } : {}),
+      updatedBy: req.authUser!.fullName,
+    });
+    if (!updated) {
+      res.status(404).json({ error: 'Medicine not found.' });
+      return;
+    }
+    res.json({ medicine: updated });
+  });
+
+  app.delete('/api/medicines/:id', requireAdminOrSuper, async (req: AuthedRequest, res) => {
+    if (!canManageDepartment(req.authUser!, 'Clinic Center')) {
+      res.status(403).json({ error: 'Clinic Center Admin or Super Admin access required.' });
+      return;
+    }
+    const ok = await deleteMedicine(String(req.params.id));
+    if (!ok) {
+      res.status(404).json({ error: 'Medicine not found.' });
+      return;
+    }
+    res.json({ deleted: true });
+  });
+
+  // Plumage — Contributions & Report / News
+  app.get('/api/plumage', async (req: AuthedRequest, res) => {
+    const all = await listPlumagePosts();
+    const user = req.authUser;
+    if (user && canManageDepartment(user, 'Plumage')) {
+      res.json({ posts: all });
+      return;
+    }
+    res.json({
+      posts: all.filter(
+        (p) => p.status === 'Published' || (user && p.authorId === user.id)
+      ),
+    });
+  });
+
+  app.post('/api/plumage', async (req: AuthedRequest, res) => {
+    const { postType, title, content, imageUrl, authorName } = req.body ?? {};
+    if (typeof title !== 'string' || !title.trim() || typeof content !== 'string' || !content.trim()) {
+      res.status(400).json({ error: 'Title and content are required.' });
+      return;
+    }
+    const user = req.authUser;
+    const isPlumageManager = user ? canManageDepartment(user, 'Plumage') : false;
+    const resolvedType: PlumagePost['postType'] =
+      postType === 'Report / News' && isPlumageManager ? 'Report / News' : 'Contribution';
+
+    const created = await createPlumagePost({
+      id: `plm_${crypto.randomUUID()}`,
+      postType: resolvedType,
+      title: title.trim(),
+      content: content.trim(),
+      imageUrl: typeof imageUrl === 'string' && imageUrl.trim() ? sanitizeImageUrl(imageUrl) : '',
+      authorId: user?.id ?? null,
+      authorName:
+        user?.fullName || (typeof authorName === 'string' && authorName.trim() ? authorName.trim() : 'PTC Contributor'),
+      status: isPlumageManager ? 'Published' : 'Pending Review',
+      createdAt: new Date().toISOString(),
+    });
+    res.status(201).json({ post: created });
+  });
+
+  app.patch('/api/plumage/:id', requireAdminOrSuper, async (req: AuthedRequest, res) => {
+    if (!canManageDepartment(req.authUser!, 'Plumage')) {
+      res.status(403).json({ error: 'Plumage Admin or Super Admin access required.' });
+      return;
+    }
+    const { status } = req.body ?? {};
+    const validStatus: PlumagePost['status'] =
+      status === 'Published' || status === 'Pending Review' || status === 'Archived'
+        ? status
+        : 'Published';
+    const updated = await updatePlumagePostStatus(String(req.params.id), validStatus);
+    if (!updated) {
+      res.status(404).json({ error: 'Plumage item not found.' });
+      return;
+    }
+    res.json({ post: updated });
+  });
+
+  // Media upload via Vercel Blob API (or localhost /uploads fallback)
+  app.post('/api/upload', requireAuth, async (req: AuthedRequest, res) => {
+    try {
+      const { filename, contentType, base64Data, folder } = req.body ?? {};
+      if (
+        typeof filename !== 'string' ||
+        typeof contentType !== 'string' ||
+        typeof base64Data !== 'string' ||
+        !filename ||
+        !base64Data
+      ) {
+        res.status(400).json({ error: 'Missing file payload.' });
+        return;
+      }
+      const cleanBase64 = base64Data.includes(',') ? base64Data.split(',')[1] : base64Data;
+      const buffer = Buffer.from(cleanBase64, 'base64');
+      const result = await saveUploadedBlob({
+        filename,
+        contentType,
+        buffer,
+        folder: typeof folder === 'string' ? folder : 'media',
+      });
+      res.status(201).json(result);
+    } catch (err) {
+      res.status(400).json({ error: (err as Error).message });
+    }
+  });
+
+  // phpMyAdmin SQL schema export for Super Admin
+  app.get('/api/sql-schema', requireSuperAdmin, (_req, res) => {
+    const schemaPath = path.resolve(process.cwd(), 'database/ptc_cessca.sql');
+    if (!fs.existsSync(schemaPath)) {
+      res.status(404).json({ error: 'SQL schema file not found.' });
+      return;
+    }
+    const sql = fs.readFileSync(schemaPath, 'utf8');
+    res.json({ sql });
+  });
+
+  // Vite middleware for localhost development or static build in production
+  const isProd = process.env.NODE_ENV === 'production' && fs.existsSync(path.resolve(process.cwd(), 'dist'));
+  if (isProd) {
+    app.use(express.static(path.resolve(process.cwd(), 'dist')));
+    app.get('*', (_req, res) => {
+      res.sendFile(path.resolve(process.cwd(), 'dist/index.html'));
+    });
+  } else {
+    const vite = await createViteServer({
+      server: { middlewareMode: true },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  }
+
+  const PORT = Number(process.env.PORT || 3000);
+  app.listen(PORT, '0.0.0.0', () => {
+    console.log(`PTC CESSCA localhost portal running at http://localhost:${PORT}`);
+  });
+}
+
+startServer();

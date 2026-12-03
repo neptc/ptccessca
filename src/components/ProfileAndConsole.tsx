@@ -1,0 +1,909 @@
+import { useEffect, useState, type ChangeEvent, type FormEvent } from 'react';
+import { Copy, ImagePlus, LogOut, Trash2, UserPlus } from 'lucide-react';
+import { api } from '../lib/api';
+import {
+  ADMIN_DEPARTMENTS,
+  type AdminDepartment,
+  type AppointmentStatus,
+  type BootstrapStatus,
+  type ServiceSubmission,
+  type SiteSettings,
+  type UserProfile,
+  type UserRole,
+} from '../types/portal';
+
+interface ProfileAndConsoleProps {
+  user: UserProfile;
+  token: string;
+  bootstrapStatus: BootstrapStatus;
+  siteSettings: SiteSettings;
+  onProfileUpdated: (user: UserProfile) => void;
+  onSiteSettingsUpdated: (settings: SiteSettings) => void;
+  onSignOut: () => void;
+}
+
+type ConsoleTab = 'profile' | 'queue' | 'accounts' | 'site';
+
+export function ProfileAndConsole({
+  user,
+  token,
+  bootstrapStatus,
+  siteSettings,
+  onProfileUpdated,
+  onSiteSettingsUpdated,
+  onSignOut,
+}: ProfileAndConsoleProps) {
+  const isSuperAdmin = user.role === 'super_admin';
+  const isAdminOrSuper = user.role === 'admin' || user.role === 'super_admin';
+
+  const [consoleTab, setConsoleTab] = useState<ConsoleTab>('profile');
+
+  // Profile editor state
+  const [fullName, setFullName] = useState(user.fullName);
+  const [title, setTitle] = useState(user.title);
+  const [studentOrEmployeeId, setStudentOrEmployeeId] = useState(user.studentOrEmployeeId);
+  const [officeHours, setOfficeHours] = useState(user.officeHours);
+  const [bio, setBio] = useState(user.bio);
+  const [avatarUrl, setAvatarUrl] = useState(user.avatarUrl);
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [uploadingAvatar, setUploadingAvatar] = useState(false);
+  const [profileMsg, setProfileMsg] = useState('');
+  const [profileErr, setProfileErr] = useState('');
+
+  // Appointments state
+  const [appointments, setAppointments] = useState<ServiceSubmission[]>([]);
+  const [loadingQueue, setLoadingQueue] = useState(false);
+  const [deptFilter, setDeptFilter] = useState<string>('All');
+  const [editingNotes, setEditingNotes] = useState<Record<string, string>>({});
+
+  // Super Admin Users state
+  const [accounts, setAccounts] = useState<UserProfile[]>([]);
+  const [loadingAccounts, setLoadingAccounts] = useState(false);
+  const [newFullName, setNewFullName] = useState('');
+  const [newUsername, setNewUsername] = useState('');
+  const [newEmail, setNewEmail] = useState('');
+  const [newAcctPassword, setNewAcctPassword] = useState('');
+  const [newRole, setNewRole] = useState<UserRole>('admin');
+  const [newDept, setNewDept] = useState<AdminDepartment>('Guidance');
+  const [newTitle, setNewTitle] = useState('');
+  const [newOfficeHours, setNewOfficeHours] = useState('');
+  const [acctError, setAcctError] = useState('');
+  const [sqlSchemaText, setSqlSchemaText] = useState('');
+  const [copiedSql, setCopiedSql] = useState(false);
+
+  // Site settings state (Super Admin)
+  const [bannerCaption, setBannerCaption] = useState(siteSettings.ptcBannerCaption);
+  const [missionText, setMissionText] = useState(siteSettings.missionText);
+  const [visionText, setVisionText] = useState(siteSettings.visionText);
+  const [siteMsg, setSiteMsg] = useState('');
+
+  useEffect(() => {
+    setFullName(user.fullName);
+    setTitle(user.title);
+    setStudentOrEmployeeId(user.studentOrEmployeeId);
+    setOfficeHours(user.officeHours);
+    setBio(user.bio);
+    setAvatarUrl(user.avatarUrl);
+  }, [user]);
+
+  useEffect(() => {
+    setBannerCaption(siteSettings.ptcBannerCaption);
+    setMissionText(siteSettings.missionText);
+    setVisionText(siteSettings.visionText);
+  }, [siteSettings]);
+
+  useEffect(() => {
+    if (consoleTab === 'queue') {
+      setLoadingQueue(true);
+      api
+        .listAppointments(token)
+        .then((res) => {
+          setAppointments(res.appointments);
+          const notesMap: Record<string, string> = {};
+          for (const a of res.appointments) {
+            notesMap[a.id] = a.adminNotes;
+          }
+          setEditingNotes(notesMap);
+        })
+        .catch(() => {})
+        .finally(() => setLoadingQueue(false));
+    }
+    if (consoleTab === 'accounts' && isSuperAdmin) {
+      setLoadingAccounts(true);
+      Promise.all([api.listUsers(token), api.getSqlSchema(token)])
+        .then(([uRes, sRes]) => {
+          setAccounts(uRes.users);
+          setSqlSchemaText(sRes.sql);
+        })
+        .catch(() => {})
+        .finally(() => setLoadingAccounts(false));
+    }
+  }, [consoleTab, isSuperAdmin, token]);
+
+  async function handleAvatarUpload(e: ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setUploadingAvatar(true);
+    setProfileErr('');
+    try {
+      const uploaded = await api.uploadFile(token, file, 'avatars');
+      setAvatarUrl(uploaded.url);
+      const updated = await api.updateProfile(token, { avatarUrl: uploaded.url });
+      onProfileUpdated(updated.user);
+      setProfileMsg('Profile photo saved.');
+    } catch (err) {
+      setProfileErr((err as Error).message);
+    } finally {
+      setUploadingAvatar(false);
+      e.target.value = '';
+    }
+  }
+
+  async function handleSaveProfile(e: FormEvent) {
+    e.preventDefault();
+    setProfileMsg('');
+    setProfileErr('');
+    try {
+      const res = await api.updateProfile(token, {
+        fullName,
+        title,
+        studentOrEmployeeId,
+        officeHours,
+        bio,
+        avatarUrl,
+        ...(newPassword ? { currentPassword, newPassword } : {}),
+      });
+      onProfileUpdated(res.user);
+      setCurrentPassword('');
+      setNewPassword('');
+      setProfileMsg('Profile updated.');
+    } catch (err) {
+      setProfileErr((err as Error).message);
+    }
+  }
+
+  async function handleUpdateAppointment(id: string, status: AppointmentStatus) {
+    try {
+      const res = await api.updateAppointment(token, id, {
+        status,
+        adminNotes: editingNotes[id] ?? '',
+      });
+      setAppointments((prev) => prev.map((a) => (a.id === id ? res.appointment : a)));
+    } catch (err) {
+      setProfileErr((err as Error).message);
+    }
+  }
+
+  async function handleCreateAccount(e: FormEvent) {
+    e.preventDefault();
+    setAcctError('');
+    try {
+      const res = await api.createUserAccount(token, {
+        fullName: newFullName,
+        username: newUsername,
+        email: newEmail,
+        password: newAcctPassword,
+        role: newRole,
+        department: newDept,
+        title: newTitle,
+        officeHours: newOfficeHours,
+      });
+      setAccounts((prev) => [res.user, ...prev]);
+      setNewFullName('');
+      setNewUsername('');
+      setNewEmail('');
+      setNewAcctPassword('');
+      setNewTitle('');
+      setNewOfficeHours('');
+    } catch (err) {
+      setAcctError((err as Error).message);
+    }
+  }
+
+  async function handleDeleteAccount(id: string) {
+    try {
+      await api.deleteUserAccount(token, id);
+      setAccounts((prev) => prev.filter((a) => a.id !== id));
+    } catch (err) {
+      setAcctError((err as Error).message);
+    }
+  }
+
+  async function handleBannerUpload(e: ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setSiteMsg('');
+    try {
+      const uploaded = await api.uploadFile(token, file, 'ptc-banner');
+      const res = await api.saveSiteSettings(token, { ptcBannerUrl: uploaded.url });
+      onSiteSettingsUpdated(res.settings);
+      setSiteMsg('PTC Banner Picture updated.');
+    } catch (err) {
+      setSiteMsg((err as Error).message);
+    } finally {
+      e.target.value = '';
+    }
+  }
+
+  async function handleSaveSiteSettings(e: FormEvent) {
+    e.preventDefault();
+    setSiteMsg('');
+    try {
+      const res = await api.saveSiteSettings(token, {
+        ptcBannerCaption: bannerCaption,
+        missionText,
+        visionText,
+      });
+      onSiteSettingsUpdated(res.settings);
+      setSiteMsg('Site Mission, Vision, and Banner caption saved.');
+    } catch (err) {
+      setSiteMsg((err as Error).message);
+    }
+  }
+
+  const filteredAppointments =
+    deptFilter === 'All'
+      ? appointments
+      : appointments.filter((a) => a.department === deptFilter);
+
+  const roleLabel =
+    user.role === 'super_admin'
+      ? 'CESSCA Super Admin'
+      : user.role === 'admin'
+        ? `${user.department} Admin`
+        : 'PTC User';
+
+  return (
+    <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
+      {/* Identity Header Banner */}
+      <div className="bg-white border border-stone-200 rounded-xl p-6 flex flex-col md:flex-row md:items-center justify-between gap-6">
+        <div className="flex items-center gap-4">
+          {avatarUrl ? (
+            <img
+              src={avatarUrl}
+              alt={user.fullName}
+              referrerPolicy="no-referrer"
+              className="w-16 h-16 rounded-full object-cover border border-stone-200 shrink-0"
+            />
+          ) : (
+            <div className="w-16 h-16 rounded-full bg-emerald-900 text-white flex items-center justify-center font-display text-2xl font-semibold shrink-0">
+              {user.fullName.charAt(0).toUpperCase()}
+            </div>
+          )}
+          <div>
+            <p className="text-xs font-medium text-stone-500">
+              {roleLabel} · {user.email}
+            </p>
+            <h2 className="font-display text-2xl sm:text-3xl font-semibold text-stone-900 mt-0.5">
+              {user.fullName}
+            </h2>
+            <p className="text-xs text-stone-600 mt-1">
+              {user.title || roleLabel}
+              {user.officeHours ? ` · ${user.officeHours}` : ''}
+            </p>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex items-center gap-1 p-1 bg-stone-100 rounded-lg">
+            <button
+              type="button"
+              onClick={() => setConsoleTab('profile')}
+              className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                consoleTab === 'profile'
+                  ? 'bg-white text-stone-900 border border-stone-200'
+                  : 'text-stone-600 hover:text-stone-900'
+              }`}
+            >
+              Profile
+            </button>
+            <button
+              type="button"
+              onClick={() => setConsoleTab('queue')}
+              className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                consoleTab === 'queue'
+                  ? 'bg-white text-stone-900 border border-stone-200'
+                  : 'text-stone-600 hover:text-stone-900'
+              }`}
+            >
+              {isAdminOrSuper ? 'Service Queue' : 'My Appointments'}
+            </button>
+            {isSuperAdmin && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setConsoleTab('accounts')}
+                  className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                    consoleTab === 'accounts'
+                      ? 'bg-white text-stone-900 border border-stone-200'
+                      : 'text-stone-600 hover:text-stone-900'
+                  }`}
+                >
+                  Accounts &amp; phpMyAdmin
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConsoleTab('site')}
+                  className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                    consoleTab === 'site'
+                      ? 'bg-white text-stone-900 border border-stone-200'
+                      : 'text-stone-600 hover:text-stone-900'
+                  }`}
+                >
+                  PTC Media &amp; Charter
+                </button>
+              </>
+            )}
+          </div>
+
+          <button
+            type="button"
+            onClick={onSignOut}
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-stone-700 bg-white border border-stone-300 rounded-lg hover:bg-stone-100 transition-colors whitespace-nowrap"
+          >
+            <LogOut className="w-3.5 h-3.5" />
+            <span>Sign Out</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Tab 1: Profile Editor */}
+      {consoleTab === 'profile' && (
+        <form
+          onSubmit={handleSaveProfile}
+          className="bg-white border border-stone-200 rounded-xl p-6 space-y-5"
+        >
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-stone-200">
+            <div>
+              <h3 className="font-display text-xl font-semibold text-stone-900">
+                Account Profile Details
+              </h3>
+              <p className="text-xs text-stone-500 mt-0.5">
+                Update your profile photo, official title, office hours, and credentials.
+              </p>
+            </div>
+            <label className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-stone-800 bg-stone-100 border border-stone-200 rounded-lg cursor-pointer hover:bg-stone-200 transition-colors shrink-0">
+              <ImagePlus className="w-4 h-4" />
+              <span>{uploadingAvatar ? 'Uploading...' : 'Upload Profile Picture'}</span>
+              <input
+                type="file"
+                accept="image/png,image/jpeg,image/webp"
+                onChange={handleAvatarUpload}
+                disabled={uploadingAvatar}
+                className="sr-only"
+              />
+            </label>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label className="block text-xs font-medium text-stone-700 mb-1.5">
+                Full Name
+              </label>
+              <input
+                type="text"
+                required
+                value={fullName}
+                onChange={(e) => setFullName(e.target.value)}
+                className="w-full px-3 py-2 text-sm border border-stone-300 rounded-lg"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-stone-700 mb-1.5">
+                Official Title / Designation
+              </label>
+              <input
+                type="text"
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+                placeholder="e.g. Guidance Counselor, CESSCA Director"
+                className="w-full px-3 py-2 text-sm border border-stone-300 rounded-lg"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-stone-700 mb-1.5">
+                Student or Employee ID
+              </label>
+              <input
+                type="text"
+                value={studentOrEmployeeId}
+                onChange={(e) => setStudentOrEmployeeId(e.target.value)}
+                className="w-full px-3 py-2 text-sm font-mono border border-stone-300 rounded-lg"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-stone-700 mb-1.5">
+                Office / Consultation Hours
+              </label>
+              <input
+                type="text"
+                value={officeHours}
+                onChange={(e) => setOfficeHours(e.target.value)}
+                placeholder="Mon–Fri, 8:00 AM – 5:00 PM"
+                className="w-full px-3 py-2 text-sm border border-stone-300 rounded-lg"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-stone-700 mb-1.5">
+              Bio / Office Note
+            </label>
+            <textarea
+              rows={3}
+              value={bio}
+              onChange={(e) => setBio(e.target.value)}
+              className="w-full px-3 py-2 text-sm border border-stone-300 rounded-lg"
+            />
+          </div>
+
+          <div className="pt-4 border-t border-stone-200 grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label className="block text-xs font-medium text-stone-700 mb-1.5">
+                Current Password (only to change password)
+              </label>
+              <input
+                type="password"
+                value={currentPassword}
+                onChange={(e) => setCurrentPassword(e.target.value)}
+                className="w-full px-3 py-2 text-sm border border-stone-300 rounded-lg"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-stone-700 mb-1.5">
+                New Password (min. 6 characters)
+              </label>
+              <input
+                type="password"
+                value={newPassword}
+                onChange={(e) => setNewPassword(e.target.value)}
+                className="w-full px-3 py-2 text-sm border border-stone-300 rounded-lg"
+              />
+            </div>
+          </div>
+
+          {profileMsg && <p className="text-xs text-emerald-900 font-medium">{profileMsg}</p>}
+          {profileErr && <p className="text-xs text-red-700">{profileErr}</p>}
+
+          <div className="flex justify-end">
+            <button
+              type="submit"
+              className="px-5 py-2.5 text-xs font-semibold text-white bg-emerald-900 rounded-lg hover:bg-emerald-800 transition-colors"
+            >
+              Save Profile Changes
+            </button>
+          </div>
+        </form>
+      )}
+
+      {/* Tab 2: Appointments & Submissions Queue */}
+      {consoleTab === 'queue' && (
+        <div className="bg-white border border-stone-200 rounded-xl p-6 space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-stone-200">
+            <div>
+              <h3 className="font-display text-xl font-semibold text-stone-900">
+                {isAdminOrSuper ? 'Service Requests & Appointments Queue' : 'My Submitted Appointments'}
+              </h3>
+              <p className="text-xs text-stone-500 mt-0.5">
+                {isSuperAdmin
+                  ? 'Viewing all PTC CESSCA, Sports, Culture, and Organization submissions.'
+                  : user.role === 'admin'
+                    ? `Filtered for ${user.department}.`
+                    : 'Track status updates on your submitted appointments and registrations.'}
+              </p>
+            </div>
+            {isSuperAdmin && (
+              <select
+                value={deptFilter}
+                onChange={(e) => setDeptFilter(e.target.value)}
+                className="px-3 py-2 text-xs bg-white border border-stone-300 rounded-lg"
+              >
+                {ADMIN_DEPARTMENTS.map((d) => (
+                  <option key={d} value={d}>
+                    {d === 'All' ? 'All Departments' : d}
+                  </option>
+                ))}
+              </select>
+            )}
+          </div>
+
+          {loadingQueue ? (
+            <p className="text-xs text-stone-500 py-6">Loading submissions...</p>
+          ) : filteredAppointments.length === 0 ? (
+            <p className="text-sm text-stone-500 py-6">
+              No appointments or submissions recorded yet.
+            </p>
+          ) : (
+            <div className="space-y-4">
+              {filteredAppointments.map((apt) => (
+                <div
+                  key={apt.id}
+                  className="p-4 border border-stone-200 rounded-lg space-y-3"
+                >
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div className="text-xs text-stone-500">
+                      <span className="font-mono tabular-nums font-semibold text-stone-900">
+                        {apt.referenceCode}
+                      </span>
+                      <span className="mx-1.5">·</span>
+                      <span>{apt.department}</span>
+                      <span className="mx-1.5">·</span>
+                      <span>{new Date(apt.createdAt).toLocaleString()}</span>
+                    </div>
+                    <span className="text-xs font-semibold text-stone-900">
+                      Status: {apt.status}
+                    </span>
+                  </div>
+
+                  <div>
+                    <h4 className="text-sm font-semibold text-stone-900">
+                      {apt.serviceName}
+                      {apt.subOption ? ` — ${apt.subOption}` : ''}
+                      {apt.counselorName ? ` (${apt.counselorName})` : ''}
+                    </h4>
+                    <p className="text-xs text-stone-600 mt-1">
+                      Applicant: {apt.applicantName} ({apt.applicantEmail})
+                      {apt.studentId ? ` · ID: ${apt.studentId}` : ''}
+                      {apt.preferredDate ? ` · Schedule: ${apt.preferredDate} ${apt.preferredTime}` : ''}
+                    </p>
+                    {apt.notes && (
+                      <p className="text-xs text-stone-700 mt-2 bg-stone-50 p-2.5 rounded border border-stone-200">
+                        {apt.notes}
+                      </p>
+                    )}
+                    {apt.attachmentUrl && (
+                      <a
+                        href={apt.attachmentUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-block mt-2 text-xs font-medium text-emerald-900 underline"
+                      >
+                        View Attached Document
+                      </a>
+                    )}
+                  </div>
+
+                  {isAdminOrSuper ? (
+                    <div className="pt-2 border-t border-stone-100 flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                      <input
+                        type="text"
+                        value={editingNotes[apt.id] ?? ''}
+                        onChange={(e) =>
+                          setEditingNotes((prev) => ({ ...prev, [apt.id]: e.target.value }))
+                        }
+                        placeholder="Add office / counselor remarks..."
+                        className="flex-1 px-3 py-1.5 text-xs border border-stone-300 rounded-lg"
+                      />
+                      <select
+                        value={apt.status}
+                        onChange={(e) =>
+                          handleUpdateAppointment(apt.id, e.target.value as AppointmentStatus)
+                        }
+                        className="px-3 py-1.5 text-xs bg-white border border-stone-300 rounded-lg font-medium"
+                      >
+                        <option value="Pending">Pending</option>
+                        <option value="Approved">Approved</option>
+                        <option value="Scheduled">Scheduled</option>
+                        <option value="Completed">Completed</option>
+                        <option value="Declined">Declined</option>
+                      </select>
+                    </div>
+                  ) : (
+                    apt.adminNotes && (
+                      <p className="text-xs text-emerald-950 bg-emerald-50 border border-emerald-200 rounded p-2.5">
+                        Office Remarks: {apt.adminNotes}
+                      </p>
+                    )
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Tab 3: Super Admin Accounts & phpMyAdmin Schema */}
+      {consoleTab === 'accounts' && isSuperAdmin && (
+        <div className="space-y-6">
+          <form
+            onSubmit={handleCreateAccount}
+            className="bg-white border border-stone-200 rounded-xl p-6 space-y-4"
+          >
+            <div className="pb-4 border-b border-stone-200">
+              <h3 className="font-display text-xl font-semibold text-stone-900">
+                Create Admin or User Account
+              </h3>
+              <p className="text-xs text-stone-500 mt-0.5">
+                Provision department Admins (Guidance counselors, Clinic, Sports, SSC, JPCS, Plumage) stored in the MySQL/phpMyAdmin users table.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div>
+                <label className="block text-xs font-medium text-stone-700 mb-1.5">
+                  Full Name
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={newFullName}
+                  onChange={(e) => setNewFullName(e.target.value)}
+                  placeholder="e.g. Sir Kim"
+                  className="w-full px-3 py-2 text-sm border border-stone-300 rounded-lg"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-stone-700 mb-1.5">
+                  Username
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={newUsername}
+                  onChange={(e) => setNewUsername(e.target.value)}
+                  placeholder="sir_kim_guidance"
+                  className="w-full px-3 py-2 text-sm border border-stone-300 rounded-lg"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-stone-700 mb-1.5">
+                  Email
+                </label>
+                <input
+                  type="email"
+                  required
+                  value={newEmail}
+                  onChange={(e) => setNewEmail(e.target.value)}
+                  placeholder="counselor@paterostechnologicalcollege.edu.ph"
+                  className="w-full px-3 py-2 text-sm border border-stone-300 rounded-lg"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-stone-700 mb-1.5">
+                  Role
+                </label>
+                <select
+                  value={newRole}
+                  onChange={(e) => setNewRole(e.target.value as UserRole)}
+                  className="w-full px-3 py-2 text-sm bg-white border border-stone-300 rounded-lg"
+                >
+                  <option value="admin">Department Admin</option>
+                  <option value="super_admin">CESSCA Super Admin</option>
+                  <option value="user">User / Student</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-stone-700 mb-1.5">
+                  Assigned Office / Department
+                </label>
+                <select
+                  value={newDept}
+                  onChange={(e) => setNewDept(e.target.value as AdminDepartment)}
+                  className="w-full px-3 py-2 text-sm bg-white border border-stone-300 rounded-lg"
+                >
+                  {ADMIN_DEPARTMENTS.map((d) => (
+                    <option key={d} value={d}>
+                      {d}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-stone-700 mb-1.5">
+                  Temporary Password
+                </label>
+                <input
+                  type="password"
+                  required
+                  minLength={6}
+                  value={newAcctPassword}
+                  onChange={(e) => setNewAcctPassword(e.target.value)}
+                  placeholder="Min. 6 characters"
+                  className="w-full px-3 py-2 text-sm border border-stone-300 rounded-lg"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-stone-700 mb-1.5">
+                  Title (Optional)
+                </label>
+                <input
+                  type="text"
+                  value={newTitle}
+                  onChange={(e) => setNewTitle(e.target.value)}
+                  placeholder="Guidance Counselor"
+                  className="w-full px-3 py-2 text-sm border border-stone-300 rounded-lg"
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <label className="block text-xs font-medium text-stone-700 mb-1.5">
+                  Office Hours (Optional)
+                </label>
+                <input
+                  type="text"
+                  value={newOfficeHours}
+                  onChange={(e) => setNewOfficeHours(e.target.value)}
+                  placeholder="Mon–Fri, 9:00 AM – 4:00 PM"
+                  className="w-full px-3 py-2 text-sm border border-stone-300 rounded-lg"
+                />
+              </div>
+            </div>
+
+            {acctError && <p className="text-xs text-red-700">{acctError}</p>}
+
+            <div className="flex justify-end">
+              <button
+                type="submit"
+                className="inline-flex items-center gap-2 px-5 py-2 text-xs font-semibold text-white bg-emerald-900 rounded-lg hover:bg-emerald-800"
+              >
+                <UserPlus className="w-4 h-4" />
+                <span>Create Account</span>
+              </button>
+            </div>
+          </form>
+
+          <div className="bg-white border border-stone-200 rounded-xl p-6">
+            <h3 className="font-display text-xl font-semibold text-stone-900 mb-4">
+              Registered Accounts Directory
+            </h3>
+            {loadingAccounts ? (
+              <p className="text-xs text-stone-500">Loading accounts...</p>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse text-sm">
+                  <thead>
+                    <tr className="border-b border-stone-200 text-xs text-stone-500">
+                      <th className="py-2 pr-4 font-medium">Name</th>
+                      <th className="py-2 pr-4 font-medium">Username</th>
+                      <th className="py-2 pr-4 font-medium">Role</th>
+                      <th className="py-2 pr-4 font-medium">Department</th>
+                      <th className="py-2 text-right font-medium">Action</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {accounts.map((acct) => (
+                      <tr key={acct.id} className="border-b border-stone-100">
+                        <td className="py-2.5 pr-4 font-medium text-stone-900">
+                          {acct.fullName}
+                          <div className="text-xs text-stone-500 font-normal">{acct.email}</div>
+                        </td>
+                        <td className="py-2.5 pr-4 font-mono text-xs text-stone-700">
+                          {acct.username}
+                        </td>
+                        <td className="py-2.5 pr-4 text-xs text-stone-700">
+                          {acct.role === 'super_admin'
+                            ? 'Super Admin'
+                            : acct.role === 'admin'
+                              ? 'Admin'
+                              : 'User'}
+                        </td>
+                        <td className="py-2.5 pr-4 text-xs text-stone-700">{acct.department}</td>
+                        <td className="py-2.5 text-right">
+                          {acct.id !== user.id && (
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteAccount(acct.id)}
+                              aria-label={`Delete ${acct.fullName}`}
+                              className="p-1.5 text-stone-400 hover:text-red-700"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+
+          <div className="bg-white border border-stone-200 rounded-xl p-6 space-y-3">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <h3 className="font-display text-lg font-semibold text-stone-900">
+                  Localhost phpMyAdmin &amp; Vercel Blob Configuration
+                </h3>
+                <p className="text-xs text-stone-500 mt-0.5">
+                  Active DB: {bootstrapStatus.storageMode === 'mysql' ? 'MySQL (phpMyAdmin)' : 'Localhost File Store (set MYSQL_HOST & MYSQL_DATABASE in .env to switch to phpMyAdmin)'} · Media Storage: {bootstrapStatus.blobMode === 'vercel-blob' ? 'Vercel Blob API' : 'Localhost /uploads (set BLOB_READ_WRITE_TOKEN in .env for Vercel Blob API)'}
+                </p>
+              </div>
+              {sqlSchemaText && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    navigator.clipboard.writeText(sqlSchemaText);
+                    setCopiedSql(true);
+                    setTimeout(() => setCopiedSql(false), 2000);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-stone-100 border border-stone-200 rounded-lg hover:bg-stone-200 shrink-0"
+                >
+                  <Copy className="w-3.5 h-3.5" />
+                  <span>{copiedSql ? 'Copied SQL' : 'Copy phpMyAdmin SQL'}</span>
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Tab 4: Super Admin Media & Charter */}
+      {consoleTab === 'site' && isSuperAdmin && (
+        <form
+          onSubmit={handleSaveSiteSettings}
+          className="bg-white border border-stone-200 rounded-xl p-6 space-y-5"
+        >
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-stone-200">
+            <div>
+              <h3 className="font-display text-xl font-semibold text-stone-900">
+                PTC Picture &amp; Institutional Charter
+              </h3>
+              <p className="text-xs text-stone-500 mt-0.5">
+                Upload the official PTC Picture for the homepage and manage PTC’s Mission &amp; Vision.
+              </p>
+            </div>
+            <label className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-emerald-900 rounded-lg cursor-pointer hover:bg-emerald-800 shrink-0">
+              <ImagePlus className="w-4 h-4" />
+              <span>Upload PTC Banner Picture</span>
+              <input
+                type="file"
+                accept="image/png,image/jpeg,image/webp"
+                onChange={handleBannerUpload}
+                className="sr-only"
+              />
+            </label>
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-stone-700 mb-1.5">
+              PTC Banner Sub-caption (Optional)
+            </label>
+            <input
+              type="text"
+              value={bannerCaption}
+              onChange={(e) => setBannerCaption(e.target.value)}
+              placeholder="e.g. Pateros Technological College — Main Campus"
+              className="w-full px-3 py-2 text-sm border border-stone-300 rounded-lg"
+            />
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div>
+              <label className="block text-xs font-medium text-stone-700 mb-1.5">
+                Mission Statement
+              </label>
+              <textarea
+                rows={5}
+                value={missionText}
+                onChange={(e) => setMissionText(e.target.value)}
+                className="w-full px-3 py-2 text-sm border border-stone-300 rounded-lg"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-stone-700 mb-1.5">
+                Vision Statement
+              </label>
+              <textarea
+                rows={5}
+                value={visionText}
+                onChange={(e) => setVisionText(e.target.value)}
+                className="w-full px-3 py-2 text-sm border border-stone-300 rounded-lg"
+              />
+            </div>
+          </div>
+
+          {siteMsg && <p className="text-xs text-emerald-900 font-medium">{siteMsg}</p>}
+
+          <div className="flex justify-end">
+            <button
+              type="submit"
+              className="px-5 py-2.5 text-xs font-semibold text-white bg-emerald-900 rounded-lg hover:bg-emerald-800"
+            >
+              Save Media &amp; Charter
+            </button>
+          </div>
+        </form>
+      )}
+    </section>
+  );
+}

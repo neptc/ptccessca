@@ -1,0 +1,370 @@
+import { useState, type ChangeEvent, type FormEvent } from 'react';
+import { ImagePlus, Plus, Trash2, X } from 'lucide-react';
+import { api } from '../lib/api';
+import type { AnnouncementItem, UserProfile } from '../types/portal';
+
+interface AnnouncementsSectionProps {
+  announcements: AnnouncementItem[];
+  loading: boolean;
+  user: UserProfile | null;
+  token: string | null;
+  onAnnouncementCreated: (item: AnnouncementItem) => void;
+  onAnnouncementDeleted: (id: string) => void;
+}
+
+export function AnnouncementsSection({
+  announcements,
+  loading,
+  user,
+  token,
+  onAnnouncementCreated,
+  onAnnouncementDeleted,
+}: AnnouncementsSectionProps) {
+  const [selectedNotice, setSelectedNotice] = useState<AnnouncementItem | null>(null);
+  const [composerOpen, setComposerOpen] = useState(false);
+  const [title, setTitle] = useState('');
+  const [category, setCategory] = useState('CESSCA Advisory');
+  const [summary, setSummary] = useState('');
+  const [body, setBody] = useState('');
+  const [imageUrl, setImageUrl] = useState('');
+  const [uploading, setUploading] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState('');
+
+  const canManage = user?.role === 'super_admin' || user?.role === 'admin';
+
+  async function handleImageUpload(e: ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file || !token) return;
+    setError('');
+    setUploading(true);
+    try {
+      const res = await api.uploadFile(token, file, 'announcements');
+      setImageUrl(res.url);
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setUploading(false);
+      e.target.value = '';
+    }
+  }
+
+  async function handlePublish(e: FormEvent) {
+    e.preventDefault();
+    if (!token) return;
+    setError('');
+    setSubmitting(true);
+    try {
+      const res = await api.createAnnouncement(token, {
+        title,
+        category,
+        summary,
+        body: body.trim() || summary,
+        imageUrl,
+      });
+      onAnnouncementCreated(res.announcement);
+      setTitle('');
+      setCategory('CESSCA Advisory');
+      setSummary('');
+      setBody('');
+      setImageUrl('');
+      setComposerOpen(false);
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function handleDelete(id: string) {
+    if (!token) return;
+    try {
+      await api.deleteAnnouncement(token, id);
+      onAnnouncementDeleted(id);
+      if (selectedNotice?.id === id) setSelectedNotice(null);
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  }
+
+  return (
+    <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6">
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-6 border-b border-stone-200">
+        <div>
+          <p className="text-xs font-medium text-stone-500">
+            Official Campus Bulletins
+          </p>
+          <h2 className="font-display text-2xl sm:text-3xl font-semibold text-stone-900 mt-1">
+            Announcements
+          </h2>
+        </div>
+
+        {canManage && (
+          <button
+            type="button"
+            onClick={() => setComposerOpen((prev) => !prev)}
+            className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-emerald-900 rounded-lg hover:bg-emerald-800 transition-colors whitespace-nowrap shrink-0"
+          >
+            <Plus className="w-4 h-4" />
+            <span>{composerOpen ? 'Close Composer' : 'Publish Announcement'}</span>
+          </button>
+        )}
+      </div>
+
+      {composerOpen && canManage && (
+        <form
+          onSubmit={handlePublish}
+          className="mt-6 bg-white border border-stone-200 rounded-xl p-6 space-y-4"
+        >
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <div className="md:col-span-2">
+              <label className="block text-xs font-medium text-stone-700 mb-1.5">
+                Announcement Title
+              </label>
+              <input
+                type="text"
+                required
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+                placeholder="Enter official PTC announcement headline"
+                className="w-full px-3 py-2 text-sm border border-stone-300 rounded-lg focus:outline-none focus:border-emerald-900"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-stone-700 mb-1.5">
+                Office / Category
+              </label>
+              <select
+                value={category}
+                onChange={(e) => setCategory(e.target.value)}
+                className="w-full px-3 py-2 text-sm border border-stone-300 rounded-lg bg-white focus:outline-none focus:border-emerald-900"
+              >
+                <option value="CESSCA Advisory">CESSCA Advisory</option>
+                <option value="Admission Center">Admission Center</option>
+                <option value="Scholarship Program">Scholarship Program</option>
+                <option value="Guidance & Discipline">Guidance &amp; Discipline</option>
+                <option value="Alumni & Clinic">Alumni &amp; Clinic</option>
+                <option value="Sports">Sports</option>
+                <option value="Culture and the Arts">Culture and the Arts</option>
+                <option value="Student Organizations">Student Organizations</option>
+              </select>
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-stone-700 mb-1.5">
+              Short Summary
+            </label>
+            <input
+              type="text"
+              required
+              value={summary}
+              onChange={(e) => setSummary(e.target.value)}
+              placeholder="One-sentence overview shown on the homepage card"
+              className="w-full px-3 py-2 text-sm border border-stone-300 rounded-lg focus:outline-none focus:border-emerald-900"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-stone-700 mb-1.5">
+              Full Details
+            </label>
+            <textarea
+              rows={4}
+              value={body}
+              onChange={(e) => setBody(e.target.value)}
+              placeholder="Complete announcement instructions, schedule, or requirements..."
+              className="w-full px-3 py-2 text-sm border border-stone-300 rounded-lg focus:outline-none focus:border-emerald-900"
+            />
+          </div>
+
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pt-2">
+            <div className="flex items-center gap-3">
+              <label className="inline-flex items-center gap-2 px-3 py-2 text-xs font-medium text-stone-800 bg-stone-100 border border-stone-200 rounded-lg cursor-pointer hover:bg-stone-200 transition-colors">
+                <ImagePlus className="w-4 h-4" />
+                <span>{uploading ? 'Uploading...' : 'Attach Image (Optional)'}</span>
+                <input
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp"
+                  onChange={handleImageUpload}
+                  disabled={uploading}
+                  className="sr-only"
+                />
+              </label>
+              {imageUrl && (
+                <span className="text-xs text-emerald-900 font-medium truncate max-w-[220px]">
+                  Image attached
+                </span>
+              )}
+            </div>
+
+            <button
+              type="submit"
+              disabled={submitting || uploading}
+              className="px-5 py-2 text-xs font-semibold text-white bg-emerald-900 rounded-lg hover:bg-emerald-800 disabled:opacity-50 transition-colors"
+            >
+              {submitting ? 'Publishing...' : 'Post to Homepage'}
+            </button>
+          </div>
+
+          {error && <p className="text-xs text-red-700">{error}</p>}
+        </form>
+      )}
+
+      {loading ? (
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mt-6">
+          {[0, 1, 2].map((slot) => (
+            <div
+              key={slot}
+              className="h-96 bg-white border border-stone-200 rounded-xl p-5 animate-pulse flex flex-col justify-between"
+            >
+              <div className="h-44 bg-stone-100 rounded-lg" />
+              <div className="space-y-2.5">
+                <div className="h-3 w-1/2 bg-stone-100 rounded" />
+                <div className="h-5 w-4/5 bg-stone-100 rounded" />
+                <div className="h-4 w-full bg-stone-100 rounded" />
+              </div>
+            </div>
+          ))}
+        </div>
+      ) : announcements.length === 0 ? (
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mt-6">
+          {[1, 2, 3].map((slot) => (
+            <div
+              key={slot}
+              className="min-h-[340px] bg-white border border-stone-200 rounded-xl p-6 flex flex-col justify-between"
+            >
+              <div className="h-40 rounded-lg border border-dashed border-stone-300 bg-stone-50 flex items-center justify-center text-xs text-stone-500">
+                Announcement Image Slot 0{slot}
+              </div>
+              <div className="pt-5">
+                <p className="text-xs text-stone-500 font-mono tabular-nums">
+                  Bulletin 0{slot} · Pending Post
+                </p>
+                <h3 className="font-display text-lg font-semibold text-stone-900 mt-1.5">
+                  No announcements published yet
+                </h3>
+                <p className="text-sm text-stone-600 mt-2 leading-relaxed">
+                  {canManage
+                    ? 'Use "Publish Announcement" above to post official PTC updates and upload images.'
+                    : 'Official CESSCA, Sports, Culture, and Organization notices will appear here once published.'}
+                </p>
+              </div>
+            </div>
+          ))}
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mt-6">
+          {announcements.map((item) => (
+            <article
+              key={item.id}
+              className="bg-white border border-stone-200 rounded-xl overflow-hidden flex flex-col justify-between"
+            >
+              <div>
+                {item.imageUrl ? (
+                  <div className="aspect-[4/3] bg-stone-100 overflow-hidden border-b border-stone-200">
+                    <img
+                      src={item.imageUrl}
+                      alt={item.title}
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full object-cover"
+                    />
+                  </div>
+                ) : (
+                  <div className="aspect-[4/3] bg-stone-100 border-b border-stone-200 p-6 flex flex-col justify-between">
+                    <span className="text-xs font-medium text-stone-500">
+                      {item.category}
+                    </span>
+                    <p className="font-display text-xl font-semibold text-stone-800 leading-snug">
+                      {item.title}
+                    </p>
+                  </div>
+                )}
+
+                <div className="p-5">
+                  <div className="flex items-center gap-2 text-xs text-stone-500">
+                    <span>{item.category}</span>
+                    <span aria-hidden="true">·</span>
+                    <span className="font-mono tabular-nums">
+                      {new Date(item.publishedAt).toLocaleDateString()}
+                    </span>
+                  </div>
+                  <h3 className="font-display text-xl font-semibold text-stone-900 mt-2 text-balance">
+                    {item.title}
+                  </h3>
+                  <p className="text-sm text-stone-600 mt-2 leading-relaxed line-clamp-3">
+                    {item.summary}
+                  </p>
+                </div>
+              </div>
+
+              <div className="px-5 pb-5 pt-2 flex items-center justify-between gap-3 border-t border-stone-100">
+                <button
+                  type="button"
+                  onClick={() => setSelectedNotice(item)}
+                  className="text-xs font-semibold text-emerald-900 hover:text-emerald-700 transition-colors"
+                >
+                  Read Full Notice
+                </button>
+                {canManage && (
+                  <button
+                    type="button"
+                    onClick={() => handleDelete(item.id)}
+                    aria-label={`Delete ${item.title}`}
+                    className="p-1.5 text-stone-400 hover:text-red-700 rounded transition-colors"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                )}
+              </div>
+            </article>
+          ))}
+        </div>
+      )}
+
+      {selectedNotice && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-stone-950/50 backdrop-blur-xs p-4"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="w-full max-w-2xl bg-white border border-stone-200 rounded-xl overflow-hidden max-h-[85vh] flex flex-col">
+            <div className="p-5 border-b border-stone-200 flex items-start justify-between gap-4">
+              <div>
+                <p className="text-xs text-stone-500">
+                  {selectedNotice.category} · {new Date(selectedNotice.publishedAt).toLocaleDateString()} · Posted by {selectedNotice.authorName}
+                </p>
+                <h3 className="font-display text-2xl font-semibold text-stone-900 mt-1">
+                  {selectedNotice.title}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedNotice(null)}
+                className="p-2 text-stone-500 hover:text-stone-900 rounded-lg hover:bg-stone-100"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-6 overflow-y-auto space-y-4">
+              {selectedNotice.imageUrl && (
+                <img
+                  src={selectedNotice.imageUrl}
+                  alt={selectedNotice.title}
+                  referrerPolicy="no-referrer"
+                  className="w-full max-h-72 object-cover rounded-lg border border-stone-200"
+                />
+              )}
+              <p className="text-sm font-medium text-stone-800 leading-relaxed">
+                {selectedNotice.summary}
+              </p>
+              <div className="text-sm text-stone-700 leading-relaxed whitespace-pre-line">
+                {selectedNotice.body}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}
