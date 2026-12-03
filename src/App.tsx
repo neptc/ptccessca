@@ -62,6 +62,7 @@ function readStoredSession(): AuthSession | null {
 export default function App() {
   const [activeTab, setActiveTab] = useState<MainTab>('homepage');
   const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [inspectionWarningOpen, setInspectionWarningOpen] = useState(false);
 
   const [session, setSession] = useState<AuthSession | null>(readStoredSession);
   const token = session?.token ?? null;
@@ -90,6 +91,44 @@ export default function App() {
     isRegistrationPage && window.location.hash.length > 1
       ? decodeURIComponent(window.location.hash.slice(1))
       : '';
+
+  useEffect(() => {
+    function handleKeyDown(event: KeyboardEvent) {
+      const key = event.key.toLowerCase();
+      const hasModifier = event.ctrlKey || event.metaKey;
+      const isInspectionShortcut =
+        event.key === 'F12' ||
+        (hasModifier &&
+          (key === 'u' || (event.shiftKey && ['i', 'j', 'c'].includes(key))));
+
+      if (!isInspectionShortcut) return;
+
+      const target = event.target;
+      if (
+        target instanceof HTMLElement &&
+        (target.isContentEditable ||
+          target.closest('input, textarea, select, [contenteditable="true"]'))
+      ) {
+        return;
+      }
+
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      setInspectionWarningOpen(true);
+    }
+
+    function handleContextMenu(event: MouseEvent) {
+      event.preventDefault();
+      setInspectionWarningOpen(true);
+    }
+
+    window.addEventListener('keydown', handleKeyDown, true);
+    window.addEventListener('contextmenu', handleContextMenu, true);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown, true);
+      window.removeEventListener('contextmenu', handleContextMenu, true);
+    };
+  }, []);
 
   useEffect(() => {
     if (!session?.token) {
@@ -192,12 +231,43 @@ export default function App() {
     );
   }
 
+  const inspectionWarning = inspectionWarningOpen && (
+    <div
+      className="fixed inset-0 z-[100] flex items-center justify-center bg-black/95 p-6 text-center"
+      role="alertdialog"
+      aria-modal="true"
+      aria-labelledby="inspection-warning-title"
+    >
+      <div className="max-w-5xl">
+        <h2
+          id="inspection-warning-title"
+          className="font-sans text-5xl font-black leading-tight text-red-500 sm:text-7xl md:text-8xl"
+        >
+          PROHIBITED SECTION
+        </h2>
+        <p className="mt-6 text-2xl font-bold text-white sm:text-4xl md:text-5xl">
+          SCHOOL ADMINS CAN SEE YOU!
+        </p>
+        <button
+          type="button"
+          className="mt-10 rounded-lg border border-white/40 px-6 py-3 text-lg font-semibold text-white transition hover:bg-white/10"
+          onClick={() => setInspectionWarningOpen(false)}
+        >
+          Close
+        </button>
+      </div>
+    </div>
+  );
+
   if (isRegistrationPage) {
     return (
-      <RegistrationPage
-        inviteCode={inviteCode}
-        onRegistered={handleAuthenticated}
-      />
+      <>
+        <RegistrationPage
+          inviteCode={inviteCode}
+          onRegistered={handleAuthenticated}
+        />
+        {inspectionWarning}
+      </>
     );
   }
 
@@ -284,6 +354,7 @@ export default function App() {
         onClose={() => setAuthModalOpen(false)}
         onAuthenticated={handleAuthenticated}
       />
+      {inspectionWarning}
     </div>
   );
 }
