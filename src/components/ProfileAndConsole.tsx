@@ -136,7 +136,7 @@ export function ProfileAndConsole({
     };
 
     void checkInvite();
-    const intervalId = window.setInterval(() => void checkInvite(), 5000);
+    const intervalId = window.setInterval(() => void checkInvite(), 3000);
     return () => {
       active = false;
       window.clearInterval(intervalId);
