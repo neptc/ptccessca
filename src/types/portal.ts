@@ -22,6 +22,7 @@ const ANNOUNCEMENT_CATEGORY_DEPARTMENTS: Record<string, AdminDepartment[]> = {
   'Admission Center': ['Admission Center'],
   'Scholarship Program': ['Scholarship Program'],
   'Guidance & Discipline': ['Guidance', 'Discipline'],
+  'Good Moral': ['Good Moral'],
   'Alumni & Clinic': ['Alumni Center', 'Clinic Center'],
   Sports: ['Sports'],
   'Culture and the Arts': ['Culture and the Arts'],

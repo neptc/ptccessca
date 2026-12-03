@@ -30,6 +30,7 @@ export function AnnouncementsSection({
 }: AnnouncementsSectionProps) {
   const announcementsTrackRef = useRef<HTMLDivElement>(null);
   const [selectedNotice, setSelectedNotice] = useState<AnnouncementItem | null>(null);
+  const [selectedImage, setSelectedImage] = useState<{ url: string; alt: string } | null>(null);
   const [composerOpen, setComposerOpen] = useState(false);
   const [title, setTitle] = useState('');
   const [category, setCategory] = useState('CESSCA Advisory');
@@ -49,6 +50,7 @@ export function AnnouncementsSection({
         'Admission Center',
         'Scholarship Program',
         'Guidance & Discipline',
+        'Good Moral',
         'Alumni & Clinic',
         'Sports',
         'Culture and the Arts',
@@ -283,9 +285,18 @@ export function AnnouncementsSection({
                 />
               </label>
               {imageUrl && (
-                <span className="text-xs text-emerald-900 font-medium truncate max-w-[220px]">
-                  Image attached
-                </span>
+                <button
+                  type="button"
+                  onClick={() => setSelectedImage({ url: imageUrl, alt: title || 'Announcement image' })}
+                  className="flex items-center gap-2 text-xs text-emerald-900 font-medium"
+                >
+                  <img
+                    src={imageUrl}
+                    alt=""
+                    className="h-12 w-16 rounded border border-stone-200 object-cover"
+                  />
+                  Preview uploaded image
+                </button>
               )}
             </div>
 
@@ -373,12 +384,19 @@ export function AnnouncementsSection({
                 <div>
                   {item.imageUrl ? (
                     <div className="aspect-[16/10] bg-stone-100 overflow-hidden border-b border-stone-200">
-                      <img
-                        src={item.imageUrl}
-                        alt={item.title}
-                        referrerPolicy="no-referrer"
-                        className="w-full h-full object-cover"
-                      />
+                      <button
+                        type="button"
+                        onClick={() => setSelectedImage({ url: item.imageUrl, alt: item.title })}
+                        aria-label={`View full-size image for ${item.title}`}
+                        className="h-full w-full cursor-zoom-in"
+                      >
+                        <img
+                          src={item.imageUrl}
+                          alt={item.title}
+                          referrerPolicy="no-referrer"
+                          className="w-full h-full object-cover"
+                        />
+                      </button>
                     </div>
                   ) : (
                     <div className="aspect-[16/10] bg-stone-100 border-b border-stone-200 p-6 flex flex-col justify-between">
@@ -478,12 +496,24 @@ export function AnnouncementsSection({
             </div>
             <div className="p-6 overflow-y-auto space-y-4">
               {selectedNotice.imageUrl && (
-                <img
-                  src={selectedNotice.imageUrl}
-                  alt={selectedNotice.title}
-                  referrerPolicy="no-referrer"
-                  className="w-full max-h-72 object-cover rounded-lg border border-stone-200"
-                />
+                <button
+                  type="button"
+                  onClick={() =>
+                    setSelectedImage({
+                      url: selectedNotice.imageUrl,
+                      alt: selectedNotice.title,
+                    })
+                  }
+                  aria-label={`View full-size image for ${selectedNotice.title}`}
+                  className="w-full cursor-zoom-in"
+                >
+                  <img
+                    src={selectedNotice.imageUrl}
+                    alt={selectedNotice.title}
+                    referrerPolicy="no-referrer"
+                    className="w-full max-h-72 object-contain rounded-lg border border-stone-200"
+                  />
+                </button>
               )}
               <p className="text-sm font-medium text-stone-800 leading-relaxed">
                 {selectedNotice.summary}
@@ -493,6 +523,30 @@ export function AnnouncementsSection({
               </div>
             </div>
           </div>
+        </div>
+      )}
+
+      {selectedImage && (
+        <div
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-black/90 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Full-size announcement image"
+        >
+          <button
+            type="button"
+            onClick={() => setSelectedImage(null)}
+            aria-label="Close full-size image"
+            className="absolute right-4 top-4 rounded-full bg-white/10 p-3 text-white hover:bg-white/20"
+          >
+            <X className="h-5 w-5" />
+          </button>
+          <img
+            src={selectedImage.url}
+            alt={selectedImage.alt}
+            referrerPolicy="no-referrer"
+            className="max-h-[90vh] max-w-[95vw] object-contain"
+          />
         </div>
       )}
     </section>

@@ -742,6 +742,7 @@ async function startServer() {
         'Admission Center',
         'Scholarship Program',
         'Guidance & Discipline',
+        'Good Moral',
         'Alumni & Clinic',
         'Sports',
         'Culture and the Arts',
