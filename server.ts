@@ -443,16 +443,6 @@ async function startServer() {
     }
     const resolvedCategory =
       typeof category === 'string' && category.trim() ? category.trim() : 'CESSCA Advisory';
-    if (
-      !canManageAnnouncementCategory(
-        req.authUser!.role,
-        req.authUser!.department,
-        resolvedCategory
-      )
-    ) {
-      res.status(403).json({ error: 'You cannot publish announcements for this category.' });
-      return;
-    }
     const item = await createAnnouncement({
       id: `ann_${crypto.randomUUID()}`,
       title: title.trim(),
@@ -736,23 +726,9 @@ async function startServer() {
   app.post('/api/upload', requireAuth, async (req: AuthedRequest, res) => {
     const folder = typeof req.body?.folder === 'string' ? req.body.folder : 'media';
     const user = req.authUser!;
-    const canUploadAnnouncementImage =
-      user.role === 'super_admin' ||
-      [
-        'Admission Center',
-        'Scholarship Program',
-        'Guidance & Discipline',
-        'Good Moral',
-        'Alumni & Clinic',
-        'Sports',
-        'Culture and the Arts',
-        'Student Organizations',
-      ].some((category) =>
-        canManageAnnouncementCategory(user.role, user.department, category)
-      );
     if (
       !['avatars', 'attachments', 'announcements', 'plumage', 'ptc-banner'].includes(folder) ||
-      (folder === 'announcements' && !canUploadAnnouncementImage) ||
+      (folder === 'announcements' && user.role !== 'admin' && user.role !== 'super_admin') ||
       (folder === 'plumage' &&
         user.role === 'admin' &&
         !canManageDepartment(user, 'Plumage')) ||

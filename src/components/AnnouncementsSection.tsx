@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import { ChevronLeft, ChevronRight, ImagePlus, Plus, Trash2, X } from 'lucide-react';
 import { api } from '../lib/api';
 import {
@@ -43,9 +43,9 @@ export function AnnouncementsSection({
   const [loadMoreError, setLoadMoreError] = useState('');
   const [error, setError] = useState('');
 
-  const announcementCategories = useMemo(
-    () =>
-      [
+  const canManage = user?.role === 'super_admin' || user?.role === 'admin';
+  const announcementCategories = canManage
+    ? [
         'CESSCA Advisory',
         'Admission Center',
         'Scholarship Program',
@@ -55,20 +55,14 @@ export function AnnouncementsSection({
         'Sports',
         'Culture and the Arts',
         'Student Organizations',
-      ].filter((item) =>
-        user
-          ? canManageAnnouncementCategory(user.role, user.department, item)
-          : false
-      ),
-    [user]
-  );
-  const canManage = announcementCategories.length > 0;
+      ]
+    : [];
 
   useEffect(() => {
-    if (user?.role === 'admin' && !announcementCategories.includes(category)) {
-      setCategory(announcementCategories[0] ?? '');
+    if (canManage && !announcementCategories.includes(category)) {
+      setCategory('CESSCA Advisory');
     }
-  }, [announcementCategories, category, user?.role]);
+  }, [canManage, category, user?.role]);
 
   function slideAnnouncements(direction: 'previous' | 'next') {
     const track = announcementsTrackRef.current;
