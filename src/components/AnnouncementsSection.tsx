@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import { ChevronLeft, ChevronRight, ImagePlus, Plus, Trash2, X } from 'lucide-react';
 import { api } from '../lib/api';
 import {
@@ -43,26 +43,34 @@ export function AnnouncementsSection({
   const [loadMoreError, setLoadMoreError] = useState('');
   const [error, setError] = useState('');
 
-  const canManage = user?.role === 'super_admin' || user?.role === 'admin';
-  const announcementCategories = canManage
-    ? [
-        'CESSCA Advisory',
-        'Admission Center',
-        'Scholarship Program',
-        'Guidance & Discipline',
-        'Good Moral',
-        'Alumni & Clinic',
-        'Sports',
-        'Culture and the Arts',
-        'Student Organizations',
-      ]
-    : [];
+  const announcementCategories = useMemo(
+    () =>
+      user?.role === 'super_admin' || user?.role === 'admin'
+        ? [
+            'CESSCA Advisory',
+            'Admission Center',
+            'Scholarship Program',
+            'Guidance & Discipline',
+            'Good Moral',
+            'Alumni & Clinic',
+            'Sports',
+            'Culture and the Arts',
+            'Student Organizations',
+          ].filter((item) =>
+            user
+              ? canManageAnnouncementCategory(user.role, user.department, item)
+              : false
+          )
+        : [],
+    [user]
+  );
+  const canManage = announcementCategories.length > 0;
 
   useEffect(() => {
     if (canManage && !announcementCategories.includes(category)) {
-      setCategory('CESSCA Advisory');
+      setCategory(announcementCategories[0] ?? '');
     }
-  }, [canManage, category, user?.role]);
+  }, [announcementCategories, canManage, category]);
 
   function slideAnnouncements(direction: 'previous' | 'next') {
     const track = announcementsTrackRef.current;
@@ -135,7 +143,7 @@ export function AnnouncementsSection({
       });
       onAnnouncementCreated(res.announcement);
       setTitle('');
-      setCategory('CESSCA Advisory');
+      setCategory(announcementCategories[0] ?? 'CESSCA Advisory');
       setSummary('');
       setBody('');
       setImageUrl('');

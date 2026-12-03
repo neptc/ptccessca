@@ -443,6 +443,16 @@ async function startServer() {
     }
     const resolvedCategory =
       typeof category === 'string' && category.trim() ? category.trim() : 'CESSCA Advisory';
+    if (
+      !canManageAnnouncementCategory(
+        req.authUser!.role,
+        req.authUser!.department,
+        resolvedCategory
+      )
+    ) {
+      res.status(403).json({ error: 'You can only publish announcements for your assigned category.' });
+      return;
+    }
     const item = await createAnnouncement({
       id: `ann_${crypto.randomUUID()}`,
       title: title.trim(),
