@@ -1,7 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { Eye, EyeOff } from 'lucide-react';
 import { api } from '../lib/api';
-import ptcLogo from '../images/ptc logo.png';
 import { TopBar } from './TopBar';
 import {
   INSTITUTIONAL_EMAIL_DOMAIN,
@@ -68,7 +67,7 @@ export function StudentAccessPage({
   }
 
   return (
-    <div className="flex min-h-screen flex-col bg-[#0A3933]">
+    <div className="flex min-h-[100svh] flex-col overflow-x-hidden overscroll-y-none bg-[#0A3933]">
       <TopBar
         activeTab="homepage"
         onSelectTab={() => {}}
@@ -77,23 +76,18 @@ export function StudentAccessPage({
         onSignOut={() => {}}
         showLoginButton={false}
       />
-      <main className="flex flex-1 items-center justify-center px-4 py-8 sm:py-12">
+      <main className="flex flex-1 items-start justify-center px-4 py-4 sm:items-center sm:py-8">
       <section className="mx-auto w-full max-w-5xl overflow-hidden rounded-2xl bg-white shadow-2xl">
         <div className="grid md:grid-cols-[0.85fr_1.15fr]">
           <div className="flex flex-col justify-between bg-[#0A3933] p-6 text-white sm:p-10">
             <div>
-              <img
-                src={ptcLogo}
-                alt="Pateros Technological College logo"
-                className="h-16 w-16 rounded-full bg-white object-contain p-1"
-              />
-              <p className="mt-8 text-xs font-semibold uppercase tracking-[0.2em] text-emerald-100">
+              <p className="text-sm font-semibold uppercase tracking-[0.2em] text-emerald-100">
                 Pateros Technological College
               </p>
-              <h1 className="mt-3 font-display text-3xl font-semibold leading-tight sm:text-4xl">
+              <h1 className="mt-3 font-display text-4xl font-semibold leading-tight sm:text-5xl md:text-4xl lg:text-5xl">
                 Student Registration and Login
               </h1>
-              <p className="mt-4 text-sm leading-relaxed text-emerald-50">
+              <p className="mt-4 text-base leading-relaxed text-emerald-50 sm:text-lg">
                 Register or sign in to access student services, submit applications, and track request updates.
               </p>
             </div>
