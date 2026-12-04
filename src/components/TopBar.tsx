@@ -15,6 +15,7 @@ interface TopBarProps {
   user: UserProfile | null;
   onOpenAuth: () => void;
   onSignOut: () => void;
+  showLoginButton?: boolean;
 }
 
 export function TopBar({
@@ -22,6 +23,7 @@ export function TopBar({
   onSelectTab,
   user,
   onOpenAuth,
+  showLoginButton = true,
 }: TopBarProps) {
   return (
     <header className="sticky top-0 z-40 bg-[#0A3933]/95 backdrop-blur-sm border-b border-white/15">
@@ -80,7 +82,7 @@ export function TopBar({
                 {user.fullName}
               </span>
             </button>
-          ) : (
+          ) : showLoginButton ? (
             <button
               type="button"
               onClick={onOpenAuth}
@@ -88,7 +90,7 @@ export function TopBar({
             >
               Login
             </button>
-          )}
+          ) : null}
         </div>
       </div>
     </header>

@@ -75,6 +75,7 @@ export function StudentAccessPage({
         user={null}
         onOpenAuth={onOpenLogin}
         onSignOut={() => {}}
+        showLoginButton={false}
       />
       <main className="flex flex-1 items-center justify-center px-4 py-8 sm:py-12">
       <section className="mx-auto w-full max-w-5xl overflow-hidden rounded-2xl bg-white shadow-2xl">

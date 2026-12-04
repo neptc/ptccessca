@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { Eye, EyeOff, X } from 'lucide-react';
+import { ChevronDown, Eye, EyeOff, X } from 'lucide-react';
 import { api, LIVE_REFRESH_INTERVAL_MS } from '../lib/api';
 import {
   INSTITUTIONAL_EMAIL_DOMAIN,
@@ -548,47 +548,50 @@ export function AuthModal({
         )}
 
         {!bootstrapLoading && !bootstrapError && hasSuperAdmin && authMode === 'login' && (
-        <section className="mt-5 border-t border-stone-200 pt-4" aria-label="Administrator profiles">
-          <div className="mb-2 flex items-center justify-between gap-3">
-            <h3 className="text-sm font-semibold text-stone-900">
-              Admin Login Profiles
-            </h3>
-            <span className="text-xs text-stone-500">10 Admin · 1 CESSCA Super Admin</span>
-          </div>
-          <p className="mb-3 text-xs text-stone-600">
-            Enter your own username and password above. Profiles are listed for reference only.
-          </p>
-          {profilesError && (
-            <p className="mb-2 text-xs text-red-700" role="alert">
-              {profilesError}
-            </p>
-          )}
-          <div className="max-h-44 space-y-1.5 overflow-y-auto pr-1">
-            <div className="rounded-md bg-emerald-50 px-3 py-2">
-              <span className="text-xs font-semibold text-emerald-900">
-                CESSCA Super Admin
+          <details className="group mt-5 border-t border-stone-200 pt-4" aria-label="Administrator profiles">
+            <summary className="flex cursor-pointer list-none items-center justify-between gap-3">
+              <span className="text-sm font-semibold text-stone-900">Admin Login Profiles</span>
+              <span className="flex items-center gap-2 text-xs text-stone-500">
+                10 Admin · 1 CESSCA Super Admin
+                <ChevronDown className="h-4 w-4 transition-transform group-open:rotate-180" />
               </span>
-            </div>
-            {ADMIN_LOGIN_SLOTS.map((slot) => {
-              const profile = adminProfiles.find((item) =>
-                slot.departments.includes(item.department)
-              );
-              return (
-                <div
-                  key={slot.label}
-                  className="flex items-center justify-between gap-3 rounded-md bg-stone-50 px-3 py-2"
-                >
-                  <span className="text-xs font-medium text-stone-700">
-                    {slot.label}
-                  </span>
-                  <span className="truncate text-right text-xs text-stone-600">
-                    {profilesLoading ? 'Loading...' : profile?.fullName ?? 'Available'}
+            </summary>
+            <div className="mt-3">
+              <p className="mb-3 text-xs text-stone-600">
+                Enter your own username and password above. Profiles are listed for reference only.
+              </p>
+              {profilesError && (
+                <p className="mb-2 text-xs text-red-700" role="alert">
+                  {profilesError}
+                </p>
+              )}
+              <div className="max-h-44 space-y-1.5 overflow-y-auto pr-1">
+                <div className="rounded-md bg-emerald-50 px-3 py-2">
+                  <span className="text-xs font-semibold text-emerald-900">
+                    CESSCA Super Admin
                   </span>
                 </div>
-              );
-            })}
-          </div>
-        </section>
+                {ADMIN_LOGIN_SLOTS.map((slot) => {
+                  const profile = adminProfiles.find((item) =>
+                    slot.departments.includes(item.department)
+                  );
+                  return (
+                    <div
+                      key={slot.label}
+                      className="flex items-center justify-between gap-3 rounded-md bg-stone-50 px-3 py-2"
+                    >
+                      <span className="text-xs font-medium text-stone-700">
+                        {slot.label}
+                      </span>
+                      <span className="truncate text-right text-xs text-stone-600">
+                        {profilesLoading ? 'Loading...' : profile?.fullName ?? 'Available'}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </details>
         )}
       </div>
     </div>
