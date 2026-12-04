@@ -1,7 +1,11 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { X } from 'lucide-react';
+import { Eye, EyeOff, X } from 'lucide-react';
 import { api, LIVE_REFRESH_INTERVAL_MS } from '../lib/api';
-import type { UserProfile } from '../types/portal';
+import {
+  INSTITUTIONAL_EMAIL_DOMAIN,
+  isInstitutionalEmail,
+  type UserProfile,
+} from '../types/portal';
 
 const ADMIN_LOGIN_SLOTS: Array<{
   label: string;
@@ -46,6 +50,14 @@ export function AuthModal({
   const [setupEmail, setSetupEmail] = useState('');
   const [setupPassword, setSetupPassword] = useState('');
   const [setupPasswordConfirmation, setSetupPasswordConfirmation] = useState('');
+  const [authMode, setAuthMode] = useState<'login' | 'request-reset' | 'confirm-reset'>('login');
+  const [resetEmail, setResetEmail] = useState('');
+  const [resetCode, setResetCode] = useState('');
+  const [resetPassword, setResetPassword] = useState('');
+  const [resetPasswordConfirmation, setResetPasswordConfirmation] = useState('');
+  const [showResetPassword, setShowResetPassword] = useState(false);
+  const [showResetPasswordConfirmation, setShowResetPasswordConfirmation] = useState(false);
+  const [resetNotice, setResetNotice] = useState('');
   const [error, setError] = useState('');
   const [profiles, setProfiles] = useState<
     Array<Pick<UserProfile, 'fullName' | 'role' | 'department'>>
@@ -111,6 +123,66 @@ export function AuthModal({
       onClose();
     } catch (err) {
       setError((err as Error).message);
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function handleRequestPasswordReset(e: FormEvent) {
+    e.preventDefault();
+    setError('');
+    setResetNotice('');
+    if (!isInstitutionalEmail(resetEmail)) {
+      setError(`Use your institutional email ending in @${INSTITUTIONAL_EMAIL_DOMAIN}.`);
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const result = await api.requestPasswordReset(resetEmail);
+      setResetNotice(result.message);
+      setAuthMode('confirm-reset');
+    } catch (requestError) {
+      setError(requestError instanceof Error ? requestError.message : 'Unable to send a reset code.');
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function handleConfirmPasswordReset(e: FormEvent) {
+    e.preventDefault();
+    setError('');
+    setResetNotice('');
+    if (!/^\d{6}$/.test(resetCode)) {
+      setError('Enter the six-digit code from your email.');
+      return;
+    }
+    if (resetPassword.length < 8 || resetPassword.length > 256) {
+      setError('Your new password must be between 8 and 256 characters.');
+      return;
+    }
+    if (resetPassword !== resetPasswordConfirmation) {
+      setError('The passwords do not match.');
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const result = await api.confirmPasswordReset({
+        email: resetEmail,
+        code: resetCode,
+        newPassword: resetPassword,
+        confirmPassword: resetPasswordConfirmation,
+      });
+      setAuthMode('login');
+      setIdentifier(resetEmail);
+      setPassword('');
+      setResetCode('');
+      setResetPassword('');
+      setResetPasswordConfirmation('');
+      setResetNotice(result.message);
+    } catch (requestError) {
+      setError(requestError instanceof Error ? requestError.message : 'Unable to reset your password.');
     } finally {
       setSubmitting(false);
     }
@@ -248,6 +320,171 @@ export function AuthModal({
               {submitting ? 'Creating account...' : 'Create CESSCA account'}
             </button>
           </form>
+        ) : authMode === 'request-reset' ? (
+        <form onSubmit={handleRequestPasswordReset} className="mt-5 space-y-4">
+          <div>
+            <h2 className="font-display text-xl font-semibold text-stone-900">Forgot Password?</h2>
+            <p className="mt-1 text-xs text-stone-600">
+              Enter your institutional email. If a student account exists, a six-digit reset code will be sent.
+            </p>
+            <p className="mt-1 text-xs text-stone-500">
+              Admins can contact the CESSCA Super Admin to reset their account password.
+            </p>
+          </div>
+          <label className="block text-xs font-medium text-stone-700">
+            Institutional Gmail
+            <input
+              type="email"
+              autoComplete="email"
+              required
+              maxLength={254}
+              value={resetEmail}
+              onChange={(event) => setResetEmail(event.target.value)}
+              placeholder={`name@${INSTITUTIONAL_EMAIL_DOMAIN}`}
+              className="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 text-sm"
+            />
+          </label>
+
+          {error && (
+            <p className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2" role="alert">
+              {error}
+            </p>
+          )}
+
+          <button
+            type="submit"
+            disabled={submitting}
+            className="w-full py-2.5 px-4 text-sm font-semibold text-white bg-emerald-900 rounded-lg hover:bg-emerald-800 disabled:opacity-50 transition-colors"
+          >
+            {submitting ? 'Sending...' : 'Send Code'}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setAuthMode('login');
+              setError('');
+              setResetNotice('');
+            }}
+            className="w-full py-2 text-sm font-medium text-stone-600 hover:text-emerald-900"
+          >
+            Back to Login
+          </button>
+        </form>
+        ) : authMode === 'confirm-reset' ? (
+        <form onSubmit={handleConfirmPasswordReset} className="mt-5 space-y-4">
+          <div>
+            <h2 className="font-display text-xl font-semibold text-stone-900">Reset Your Password</h2>
+            <p className="mt-1 text-xs text-stone-600">
+              If a student account exists for <span className="font-medium">{resetEmail}</span>, a code was sent. It expires in 10 minutes.
+            </p>
+          </div>
+          {resetNotice && (
+            <p className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-900" role="status">
+              {resetNotice}
+            </p>
+          )}
+          <label className="block text-xs font-medium text-stone-700">
+            Six-digit verification code
+            <input
+              type="text"
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              pattern="[0-9]{6}"
+              maxLength={6}
+              required
+              value={resetCode}
+              onChange={(event) => setResetCode(event.target.value.replace(/\D/g, '').slice(0, 6))}
+              placeholder="000000"
+              className="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 text-sm tracking-widest"
+            />
+          </label>
+          <label className="block text-xs font-medium text-stone-700">
+            New Password (8–256 characters)
+            <span className="relative mt-1 block">
+              <input
+                type={showResetPassword ? 'text' : 'password'}
+                autoComplete="new-password"
+                required
+                minLength={8}
+                maxLength={256}
+                value={resetPassword}
+                onChange={(event) => setResetPassword(event.target.value)}
+                className="w-full rounded-lg border border-stone-300 px-3 py-2 pr-11 text-sm"
+              />
+              <button
+                type="button"
+                onClick={() => setShowResetPassword((visible) => !visible)}
+                aria-label={showResetPassword ? 'Hide new password' : 'Show new password'}
+                className="absolute inset-y-0 right-1 inline-flex w-9 items-center justify-center rounded-md text-stone-500 hover:bg-stone-100"
+              >
+                {showResetPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+              </button>
+            </span>
+          </label>
+          <label className="block text-xs font-medium text-stone-700">
+            Confirm New Password
+            <span className="relative mt-1 block">
+              <input
+                type={showResetPasswordConfirmation ? 'text' : 'password'}
+                autoComplete="new-password"
+                required
+                minLength={8}
+                maxLength={256}
+                value={resetPasswordConfirmation}
+                onChange={(event) => setResetPasswordConfirmation(event.target.value)}
+                className="w-full rounded-lg border border-stone-300 px-3 py-2 pr-11 text-sm"
+              />
+              <button
+                type="button"
+                onClick={() => setShowResetPasswordConfirmation((visible) => !visible)}
+                aria-label={showResetPasswordConfirmation ? 'Hide password confirmation' : 'Show password confirmation'}
+                className="absolute inset-y-0 right-1 inline-flex w-9 items-center justify-center rounded-md text-stone-500 hover:bg-stone-100"
+              >
+                {showResetPasswordConfirmation
+                  ? <EyeOff className="h-4 w-4" />
+                  : <Eye className="h-4 w-4" />}
+              </button>
+            </span>
+          </label>
+
+          {error && (
+            <p className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2" role="alert">
+              {error}
+            </p>
+          )}
+
+          <button
+            type="submit"
+            disabled={submitting}
+            className="w-full py-2.5 px-4 text-sm font-semibold text-white bg-emerald-900 rounded-lg hover:bg-emerald-800 disabled:opacity-50 transition-colors"
+          >
+            {submitting ? 'Changing Password...' : 'Change Password'}
+          </button>
+          <div className="flex items-center justify-between gap-3">
+            <button
+              type="button"
+              onClick={() => {
+                setAuthMode('request-reset');
+                setError('');
+                setResetNotice('');
+              }}
+              className="py-2 text-xs font-medium text-emerald-900 hover:underline"
+            >
+              Use a different email / resend code
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setAuthMode('login');
+                setError('');
+                setResetNotice('');
+              }}
+              className="py-2 text-xs font-medium text-stone-600 hover:text-emerald-900"
+            >
+              Back to Login
+            </button>
+          </div>
+        </form>
         ) : (
         <form onSubmit={handleSubmit} className="mt-5 space-y-4">
           <div>
@@ -263,6 +500,11 @@ export function AuthModal({
               className="w-full px-3 py-2 text-sm bg-white border border-stone-300 rounded-lg focus:outline-none focus:border-emerald-900"
             />
           </div>
+          {resetNotice && (
+            <p className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-900" role="status">
+              {resetNotice}
+            </p>
+          )}
           <div>
             <label className="block text-xs font-medium text-stone-700 mb-1.5">
               Password
@@ -278,7 +520,7 @@ export function AuthModal({
           </div>
 
           {error && (
-            <p className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2">
+            <p className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2" role="alert">
               {error}
             </p>
           )}
@@ -290,10 +532,22 @@ export function AuthModal({
           >
             {submitting ? 'Please wait...' : 'Login'}
           </button>
+          <button
+            type="button"
+            onClick={() => {
+              setResetEmail('');
+              setResetNotice('');
+              setError('');
+              setAuthMode('request-reset');
+            }}
+            className="w-full py-1 text-sm font-medium text-emerald-900 hover:underline"
+          >
+            Forgot Password?
+          </button>
         </form>
         )}
 
-        {!bootstrapLoading && !bootstrapError && hasSuperAdmin && (
+        {!bootstrapLoading && !bootstrapError && hasSuperAdmin && authMode === 'login' && (
         <section className="mt-5 border-t border-stone-200 pt-4" aria-label="Administrator profiles">
           <div className="mb-2 flex items-center justify-between gap-3">
             <h3 className="text-sm font-semibold text-stone-900">

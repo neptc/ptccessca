@@ -1,6 +1,10 @@
 import { readFile } from 'node:fs/promises';
 import { Resend } from 'resend';
-import type { EmailNotificationResult, ServiceSubmission } from '../src/types/portal.ts';
+import type {
+  EmailNotificationResult,
+  ServiceSubmission,
+  UserProfile,
+} from '../src/types/portal.ts';
 
 interface EmailDetail {
   label: string;
@@ -105,6 +109,40 @@ async function sendEmail(
   }
 }
 
+export function sendStudentRegistrationConfirmation(
+  student: Pick<UserProfile, 'fullName' | 'email' | 'studentOrEmployeeId' | 'section' | 'createdAt'>
+): Promise<EmailNotificationResult> {
+  return sendEmail(
+    student.email,
+    'Your PTC CESSCA student account is ready',
+    'Your student account is registered',
+    [
+      { label: 'Student', value: student.fullName },
+      { label: 'Institutional Gmail', value: student.email },
+      { label: 'Student ID', value: student.studentOrEmployeeId },
+      { label: 'Section', value: student.section },
+      { label: 'Registered At', value: formatPhilippineDateTime(student.createdAt) },
+      { label: 'Next Step', value: 'Sign in to access PTC CESSCA services and submit applications.' },
+    ]
+  );
+}
+
+export function sendPasswordResetCode(
+  email: string,
+  code: string
+): Promise<EmailNotificationResult> {
+  return sendEmail(
+    email,
+    'Your PTC CESSCA password reset code',
+    'Reset your PTC CESSCA password',
+    [
+      { label: 'Verification Code', value: code },
+      { label: 'Expires In', value: '10 minutes' },
+      { label: 'Security Notice', value: 'If you did not request this code, you can ignore this email.' },
+    ]
+  );
+}
+
 export function sendRequestConfirmation(
   appointment: ServiceSubmission
 ): Promise<EmailNotificationResult> {
@@ -118,10 +156,14 @@ export function sendRequestConfirmation(
       { label: 'Submitted At', value: formatPhilippineDateTime(appointment.createdAt) },
       { label: 'Service', value: appointment.serviceName },
       { label: 'Department', value: appointment.department },
+      { label: 'Section', value: appointment.applicantSection },
       {
         label: 'Preferred Schedule',
         value: formatPhilippineSchedule(appointment.preferredDate, appointment.preferredTime),
       },
+      ...(appointment.submittedByName
+        ? [{ label: 'Submitted By', value: appointment.submittedByName }]
+        : []),
     ]
   );
 }
@@ -140,12 +182,17 @@ export function sendNewRequestNotification(
       { label: 'Submitted At', value: formatPhilippineDateTime(appointment.createdAt) },
       { label: 'Applicant', value: appointment.applicantName },
       { label: 'Applicant Email', value: appointment.applicantEmail },
+      { label: 'Student ID', value: appointment.studentId },
+      { label: 'Section', value: appointment.applicantSection },
       { label: 'Service', value: appointment.serviceName },
       { label: 'Department', value: appointment.department },
       {
         label: 'Preferred Schedule',
         value: formatPhilippineSchedule(appointment.preferredDate, appointment.preferredTime),
       },
+      ...(appointment.submittedByName
+        ? [{ label: 'Submitted By Admin', value: appointment.submittedByName }]
+        : []),
     ]
   );
 }

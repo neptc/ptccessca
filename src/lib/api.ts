@@ -58,19 +58,40 @@ export const api = {
     body: JSON.stringify(body),
   }),
 
-  registerUser: (body: {
+  registerStudent: (body: {
     fullName: string;
-    username: string;
+    section: string;
     email: string;
     password: string;
-    studentOrEmployeeId?: string;
-  }) => request<{ token: string; user: UserProfile }>('/api/auth/register', {
+    studentOrEmployeeId: string;
+  }) => request<{
+    token: string;
+    user: UserProfile;
+    emailNotification: EmailNotificationResult;
+  }>('/api/auth/register', {
     method: 'POST',
     body: JSON.stringify(body),
   }),
 
   login: (body: { identifier: string; password: string }) =>
     request<{ token: string; user: UserProfile }>('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+
+  requestPasswordReset: (email: string) =>
+    request<{ message: string }>('/api/auth/password-reset/request', {
+      method: 'POST',
+      body: JSON.stringify({ email }),
+    }),
+
+  confirmPasswordReset: (body: {
+    email: string;
+    code: string;
+    newPassword: string;
+    confirmPassword: string;
+  }) =>
+    request<{ message: string }>('/api/auth/password-reset/confirm', {
       method: 'POST',
       body: JSON.stringify(body),
     }),
@@ -82,6 +103,7 @@ export const api = {
     email: string;
     password: string;
     studentOrEmployeeId?: string;
+    section?: string;
   }) =>
     request<{ token: string; user: UserProfile }>('/api/auth/register-invite', {
       method: 'POST',
@@ -119,6 +141,7 @@ export const api = {
       title: string;
       studentOrEmployeeId: string;
       avatarUrl: string;
+      section: string;
       officeHours: string;
       bio: string;
       currentPassword: string;
@@ -144,6 +167,7 @@ export const api = {
       department: string;
       title?: string;
       studentOrEmployeeId?: string;
+      section?: string;
       officeHours?: string;
     }
   ) =>
@@ -217,13 +241,15 @@ export const api = {
       counselorName?: string;
       applicantName: string;
       applicantEmail: string;
-      studentId?: string;
+      studentId: string;
+      applicantSection: string;
+      submitForStudent: boolean;
       preferredDate?: string;
       preferredTime?: string;
       notes?: string;
       attachmentUrl?: string;
     },
-    token?: string | null
+    token: string
   ) =>
     request<{
       appointment: ServiceSubmission;
@@ -292,7 +318,7 @@ export const api = {
       imageUrl?: string;
       authorName?: string;
     },
-    token?: string | null
+    token: string
   ) =>
     request<{ post: PlumagePost }>('/api/plumage', {
       method: 'POST',

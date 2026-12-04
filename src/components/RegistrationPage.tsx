@@ -14,6 +14,7 @@ export function RegistrationPage({ inviteCode, onRegistered }: RegistrationPageP
   const [fullName, setFullName] = useState('');
   const [username, setUsername] = useState('');
   const [email, setEmail] = useState('');
+  const [section, setSection] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -69,6 +70,7 @@ export function RegistrationPage({ inviteCode, onRegistered }: RegistrationPageP
         email,
         password,
         studentOrEmployeeId,
+        section,
       });
       window.history.replaceState(null, '', '/');
       onRegistered(result.token, result.user);
@@ -135,6 +137,15 @@ export function RegistrationPage({ inviteCode, onRegistered }: RegistrationPageP
                 maxLength={160}
                 value={email}
                 onChange={(event) => setEmail(event.target.value)}
+                className="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 text-sm"
+              />
+            </label>
+            <label className="block text-sm font-medium text-stone-700">
+              Section (for student accounts)
+              <input
+                maxLength={80}
+                value={section}
+                onChange={(event) => setSection(event.target.value)}
                 className="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 text-sm"
               />
             </label>

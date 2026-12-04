@@ -9,6 +9,8 @@ import {
   SCHOLARSHIP_TYPES,
   SPORTS_OPTIONS,
   getAdminPortal,
+  INSTITUTIONAL_EMAIL_DOMAIN,
+  isInstitutionalEmail,
   type AdminDepartment,
   type EmailNotificationResult,
   type MedicineItem,
@@ -55,7 +57,7 @@ const AVAILABLE_APPOINTMENT_TIMES = Array.from({ length: 37 }, (_, index) => {
 interface ServicePortalsProps {
   portal: PortalCategory;
   user: UserProfile | null;
-  token: string | null;
+  token: string;
   onSubmissionCreated: (submission: ServiceSubmission) => void;
 }
 
@@ -79,9 +81,14 @@ export function ServicePortals({
   const [plumageMode, setPlumageMode] = useState<'Report / News' | 'Contribution' | 'Appointment'>('Report / News');
 
   // Applicant fields
-  const [applicantName, setApplicantName] = useState(user?.fullName || '');
-  const [applicantEmail, setApplicantEmail] = useState(user?.email || '');
-  const [studentId, setStudentId] = useState(user?.studentOrEmployeeId || '');
+  const [applicantName, setApplicantName] = useState(user?.role === 'user' ? user.fullName : '');
+  const [applicantEmail, setApplicantEmail] = useState(user?.role === 'user' ? user.email : '');
+  const [studentId, setStudentId] = useState(
+    user?.role === 'user' ? user.studentOrEmployeeId : ''
+  );
+  const [applicantSection, setApplicantSection] = useState(
+    user?.role === 'user' ? user.section : ''
+  );
   const [preferredDate, setPreferredDate] = useState('');
   const [preferredTime, setPreferredTime] = useState('');
   const [notes, setNotes] = useState('');
@@ -113,10 +120,13 @@ export function ServicePortals({
 
   useEffect(() => {
     if (user) {
-      setApplicantName((prev) => prev || user.fullName);
-      setApplicantEmail((prev) => prev || user.email);
-      setStudentId((prev) => prev || user.studentOrEmployeeId);
-      setPlumageAuthor((prev) => prev || user.fullName);
+      if (user.role === 'user') {
+        setApplicantName(user.fullName);
+        setApplicantEmail(user.email);
+        setStudentId(user.studentOrEmployeeId);
+        setApplicantSection(user.section);
+      }
+      setPlumageAuthor(user.fullName);
     }
   }, [user]);
 
@@ -353,6 +363,12 @@ export function ServicePortals({
     };
   }
 
+  const submissionMetadata = resolveSubmissionMetadata();
+  const canSubmitForStudent =
+    user?.role === 'super_admin' ||
+    (user?.role === 'admin' && user.department === submissionMetadata.department);
+  const studentDetails = user?.role === 'user';
+
   async function handleAttachmentUpload(e: ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     if (!file || !token) return;
@@ -371,6 +387,12 @@ export function ServicePortals({
 
   async function handleAppointmentSubmit(e: FormEvent) {
     e.preventDefault();
+    if (!isInstitutionalEmail(applicantEmail)) {
+      setSubmitError(
+        `Use the student's institutional email ending in @${INSTITUTIONAL_EMAIL_DOMAIN}.`
+      );
+      return;
+    }
     setSubmitting(true);
     setSubmitError('');
     setConfirmedRef(null);
@@ -388,6 +410,8 @@ export function ServicePortals({
           applicantName,
           applicantEmail,
           studentId,
+          applicantSection,
+          submitForStudent: canSubmitForStudent,
           preferredDate,
           preferredTime,
           notes,
@@ -1032,6 +1056,17 @@ export function ServicePortals({
               )}
 
               <form onSubmit={handleAppointmentSubmit} className="mt-5 space-y-4">
+                {canSubmitForStudent && (
+                  <p className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-950">
+                    You are submitting on behalf of a student. Enter their details below; the student may be unable to access the website.
+                  </p>
+                )}
+                {studentDetails &&
+                  (!user.studentOrEmployeeId || !user.section || !user.fullName || !user.email) && (
+                    <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+                      Complete your name, institutional email, Student ID, and section in your Profile before submitting.
+                    </p>
+                  )}
                 {/* Contextual Service Options */}
                 {portal === 'cessca' && cesscaOffice === 'Scholarship Program' && (
                   <div>
@@ -1142,48 +1177,72 @@ export function ServicePortals({
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
-                    <label className="block text-xs font-medium text-stone-700 mb-1.5">
-                      Full Name
-                    </label>
+                    <label className="block text-xs font-medium text-stone-700 mb-1.5">Full Name</label>
                     <input
                       type="text"
                       required
+                      maxLength={160}
+                      readOnly={studentDetails}
                       value={applicantName}
                       onChange={(e) => setApplicantName(e.target.value)}
                       placeholder="Student / Applicant full name"
-                      className="w-full px-3 py-2 text-sm border border-stone-300 rounded-lg focus:outline-none focus:border-emerald-900"
+                      className="w-full px-3 py-2 text-sm border border-stone-300 rounded-lg read-only:bg-stone-100 focus:outline-none focus:border-emerald-900"
                     />
                   </div>
                   <div>
                     <label className="block text-xs font-medium text-stone-700 mb-1.5">
-                      Email Address
+                      Institutional Gmail
                     </label>
                     <input
                       type="email"
                       required
                       maxLength={254}
+                      readOnly={studentDetails}
                       value={applicantEmail}
                       onChange={(e) => setApplicantEmail(e.target.value)}
-                      placeholder="you@gmail.com"
-                      className="w-full px-3 py-2 text-sm border border-stone-300 rounded-lg focus:outline-none focus:border-emerald-900"
+                      placeholder={`student@${INSTITUTIONAL_EMAIL_DOMAIN}`}
+                      className="w-full px-3 py-2 text-sm border border-stone-300 rounded-lg read-only:bg-stone-100 focus:outline-none focus:border-emerald-900"
                     />
                     <p className="mt-1 text-xs text-stone-500">
-                      No account or login is required. We’ll send your confirmation and status updates to this address.
+                      Use an address ending in @{INSTITUTIONAL_EMAIL_DOMAIN}.
                     </p>
+                    {studentDetails && (
+                      <p className="mt-1 text-xs text-stone-500">
+                        Confirmation and request updates will be sent to this address.
+                      </p>
+                    )}
                   </div>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
                   <div>
                     <label className="block text-xs font-medium text-stone-700 mb-1.5">
                       Student ID #
                     </label>
                     <input
                       type="text"
+                      required
+                      maxLength={64}
+                      readOnly={studentDetails}
                       value={studentId}
                       onChange={(e) => setStudentId(e.target.value)}
                       placeholder="e.g. 2026-0142"
-                      className="w-full px-3 py-2 text-sm font-mono border border-stone-300 rounded-lg focus:outline-none focus:border-emerald-900"
+                      className="w-full px-3 py-2 text-sm font-mono border border-stone-300 rounded-lg read-only:bg-stone-100 focus:outline-none focus:border-emerald-900"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-stone-700 mb-1.5">
+                      Section
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      maxLength={80}
+                      readOnly={studentDetails}
+                      value={applicantSection}
+                      onChange={(e) => setApplicantSection(e.target.value)}
+                      placeholder="Student section"
+                      className="w-full px-3 py-2 text-sm border border-stone-300 rounded-lg read-only:bg-stone-100 focus:outline-none focus:border-emerald-900"
                     />
                   </div>
                   <div>

@@ -4,6 +4,8 @@ import { api, LIVE_REFRESH_INTERVAL_MS } from '../lib/api';
 import { DEFAULT_MISSION_TEXT, DEFAULT_VISION_TEXT } from '../lib/siteDefaults';
 import {
   ADMIN_DEPARTMENTS,
+  INSTITUTIONAL_EMAIL_DOMAIN,
+  isInstitutionalEmail,
   type AdminDepartment,
   type AppointmentStatus,
   type BootstrapStatus,
@@ -46,6 +48,7 @@ export function ProfileAndConsole({
   const [notificationEmail, setNotificationEmail] = useState(user.email);
   const [title, setTitle] = useState(user.title);
   const [studentOrEmployeeId, setStudentOrEmployeeId] = useState(user.studentOrEmployeeId);
+  const [section, setSection] = useState(user.section);
   const [officeHours, setOfficeHours] = useState(user.officeHours);
   const [bio, setBio] = useState(user.bio);
   const [avatarUrl, setAvatarUrl] = useState(user.avatarUrl);
@@ -105,6 +108,7 @@ export function ProfileAndConsole({
     setNotificationEmail(user.email);
     setTitle(user.title);
     setStudentOrEmployeeId(user.studentOrEmployeeId);
+    setSection(user.section);
     setOfficeHours(user.officeHours);
     setBio(user.bio);
     setAvatarUrl(user.avatarUrl);
@@ -259,6 +263,7 @@ export function ProfileAndConsole({
         fullName,
         title,
         studentOrEmployeeId,
+        section,
         officeHours,
         bio,
         avatarUrl,
@@ -277,11 +282,19 @@ export function ProfileAndConsole({
     setEmailMsg('');
     setEmailErr('');
     const normalizedEmail = notificationEmail.trim().toLowerCase();
+    const emailIsValid =
+      user.role === 'user'
+        ? isInstitutionalEmail(normalizedEmail)
+        : /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail);
     if (
       normalizedEmail.length > 254 ||
-      !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)
+      !emailIsValid
     ) {
-      setEmailErr('Enter a valid email address (maximum 254 characters).');
+      setEmailErr(
+        user.role === 'user'
+          ? `Use your institutional email ending in @${INSTITUTIONAL_EMAIL_DOMAIN}.`
+          : 'Enter a valid email address (maximum 254 characters).'
+      );
       return;
     }
 
@@ -579,6 +592,18 @@ export function ProfileAndConsole({
             </div>
             <div>
               <label className="block text-xs font-medium text-stone-700 mb-1.5">
+                Section
+              </label>
+              <input
+                type="text"
+                maxLength={80}
+                value={section}
+                onChange={(e) => setSection(e.target.value)}
+                className="w-full px-3 py-2 text-sm border border-stone-300 rounded-lg"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-stone-700 mb-1.5">
                 Office / Consultation Hours
               </label>
               <input
@@ -593,10 +618,12 @@ export function ProfileAndConsole({
 
           <div className="rounded-lg border border-stone-200 bg-stone-50 p-4">
             <label className="block text-xs font-medium text-stone-700 mb-1.5" htmlFor="notification-email">
-              Notification and login email
+              {user.role === 'user' ? 'Institutional Gmail' : 'Notification and login email'}
             </label>
             <p className="mb-3 text-xs text-stone-500">
-              {isSuperAdmin
+              {user.role === 'user'
+                ? `Use your PTC institutional email ending in @${INSTITUTIONAL_EMAIL_DOMAIN}.`
+                : isSuperAdmin
                 ? 'New request alerts and account login use this email address.'
                 : 'Use this email address to sign in. New request alerts go to the CESSCA Super Admin.'}
             </p>
@@ -607,6 +634,7 @@ export function ProfileAndConsole({
                 required
                 maxLength={254}
                 autoComplete="email"
+                placeholder={user.role === 'user' ? `name@${INSTITUTIONAL_EMAIL_DOMAIN}` : undefined}
                 value={notificationEmail}
                 onChange={(event) => setNotificationEmail(event.target.value)}
                 className="min-w-0 flex-1 rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm"
@@ -749,8 +777,14 @@ export function ProfileAndConsole({
                     <p className="text-xs text-stone-600 mt-1">
                       Applicant: {apt.applicantName} ({apt.applicantEmail})
                       {apt.studentId ? ` · ID: ${apt.studentId}` : ''}
+                      {apt.applicantSection ? ` · Section: ${apt.applicantSection}` : ''}
                       {apt.preferredDate ? ` · Schedule: ${apt.preferredDate} ${apt.preferredTime}` : ''}
                     </p>
+                    {apt.submittedByName && (
+                      <p className="mt-1 text-xs font-medium text-emerald-800">
+                        Submitted by admin: {apt.submittedByName}
+                      </p>
+                    )}
                     {apt.notes && (
                       <p className="text-xs text-stone-700 mt-2 bg-stone-50 p-2.5 rounded border border-stone-200">
                         {apt.notes}

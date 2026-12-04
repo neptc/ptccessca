@@ -29,6 +29,13 @@ export function verifyPassword(password: string, storedHash: string): boolean {
   }
 }
 
+export function hashPasswordResetCode(userId: string, code: string): string {
+  return crypto
+    .createHmac('sha256', getSessionSecret())
+    .update(`${userId}:${code}`)
+    .digest('hex');
+}
+
 interface TokenPayload {
   uid: string;
   role: UserRole;

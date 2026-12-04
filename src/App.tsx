@@ -7,6 +7,7 @@ import { PtcBannerSection } from './components/PtcBannerSection';
 import { RegistrationPage } from './components/RegistrationPage';
 import { ServicePortals } from './components/ServicePortals';
 import { ServiceTabsBar } from './components/ServiceTabsBar';
+import { StudentAccessPage } from './components/StudentAccessPage';
 import { TopBar, type MainTab } from './components/TopBar';
 import {
   ANNOUNCEMENTS_PAGE_SIZE,
@@ -16,6 +17,7 @@ import {
 import type {
   AnnouncementItem,
   BootstrapStatus,
+  EmailNotificationResult,
   SiteSettings,
   UserProfile,
 } from './types/portal';
@@ -90,6 +92,8 @@ export default function App() {
   const [announcements, setAnnouncements] = useState<AnnouncementItem[]>([]);
   const [hasMoreAnnouncements, setHasMoreAnnouncements] = useState(false);
   const [loadingInitial, setLoadingInitial] = useState(true);
+  const [registrationEmailNotification, setRegistrationEmailNotification] =
+    useState<EmailNotificationResult | null>(null);
   const isRegistrationPage = window.location.pathname.replace(/\/+$/, '') === '/register';
   const inviteCode =
     isRegistrationPage && window.location.hash.length > 1
@@ -269,6 +273,15 @@ export default function App() {
     }
   }
 
+  function handleStudentRegistered(
+    nextToken: string,
+    nextUser: UserProfile,
+    emailNotification: EmailNotificationResult
+  ) {
+    setRegistrationEmailNotification(emailNotification);
+    handleAuthenticated(nextToken, nextUser);
+  }
+
   function handleSignOut() {
     setSession(null);
     if (activeTab === 'profile') {
@@ -322,6 +335,26 @@ export default function App() {
     );
   }
 
+  if (!user) {
+    return (
+      <>
+        <StudentAccessPage
+          onOpenLogin={() => setAuthModalOpen(true)}
+          onRegistered={handleStudentRegistered}
+        />
+        <AuthModal
+          open={authModalOpen}
+          hasSuperAdmin={bootstrapStatus.hasSuperAdmin}
+          bootstrapLoading={!bootstrapChecked}
+          bootstrapError={bootstrapError}
+          onClose={() => setAuthModalOpen(false)}
+          onAuthenticated={handleAuthenticated}
+        />
+        {inspectionWarning}
+      </>
+    );
+  }
+
   return (
     <div className="min-h-screen flex flex-col bg-[#0A3933] text-stone-100">
       <TopBar
@@ -333,6 +366,29 @@ export default function App() {
       />
 
       <main className="flex-1">
+        {registrationEmailNotification && (
+          <div
+            className={`mx-auto mt-4 flex max-w-7xl items-start justify-between gap-4 rounded-lg border px-4 py-3 text-sm ${
+              registrationEmailNotification.sent
+                ? 'border-emerald-200 bg-emerald-50 text-emerald-950'
+                : 'border-amber-200 bg-amber-50 text-amber-950'
+            }`}
+            role={registrationEmailNotification.sent ? 'status' : 'alert'}
+          >
+            <p>
+              {registrationEmailNotification.sent
+                ? `Registration confirmation was accepted for delivery to ${user.email}. Check Inbox and Spam.`
+                : `Your account was created, but the registration email could not be sent: ${registrationEmailNotification.message}`}
+            </p>
+            <button
+              type="button"
+              onClick={() => setRegistrationEmailNotification(null)}
+              className="shrink-0 font-semibold underline"
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
         {/* Sketch Zone 1: PTC PICTURE */}
         <PtcBannerSection />
 
@@ -367,7 +423,7 @@ export default function App() {
         {(activeTab === 'cessca' ||
           activeTab === 'sports' ||
           activeTab === 'culture' ||
-          activeTab === 'organizations') && (
+          activeTab === 'organizations') && user && token && (
           <ServicePortals
             portal={activeTab}
             user={user}

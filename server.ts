@@ -6,11 +6,14 @@ import dotenv from 'dotenv';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import {
   sendNewRequestNotification,
+  sendPasswordResetCode,
   sendRequestConfirmation,
   sendRequestStatusUpdate,
+  sendStudentRegistrationConfirmation,
 } from './server/email.ts';
 import {
   hashPassword,
+  hashPasswordResetCode,
   sanitizeImageUrl,
   signSessionToken,
   toPublicUser,
@@ -25,10 +28,12 @@ import {
   createFirstSuperAdmin,
   createMedicine,
   createPlumagePost,
+  createPasswordResetCode,
   createRegistrationInvite,
   createUser,
   beginMediaUpload,
   completeMediaUpload,
+  consumePasswordResetCode,
   deleteAnnouncement,
   deleteMedicine,
   deleteUser,
@@ -36,6 +41,7 @@ import {
   findAppointmentById,
   findMediaFile,
   findUserByEmail,
+  findUserByStudentId,
   isRegistrationInviteAvailable,
   findUserById,
   findUserByIdentifier,
@@ -67,9 +73,15 @@ import {
   type UserRole,
   canManageAnnouncementCategory,
   isAvailableAppointmentTime,
+  isInstitutionalEmail,
 } from './src/types/portal.ts';
 
 dotenv.config();
+
+const PASSWORD_RESET_CODE_TTL_MS = 10 * 60 * 1000;
+const PASSWORD_RESET_RESEND_COOLDOWN_MS = 60 * 1000;
+const PASSWORD_RESET_GENERIC_MESSAGE =
+  'If a student account exists for that institutional email, a verification code has been sent.';
 
 interface AuthedRequest extends Request {
   authUser?: StoredUser;
@@ -181,6 +193,7 @@ export async function createApiApp() {
       department: 'All',
       title: typeof title === 'string' && title.trim() ? title.trim() : 'CESSCA Super Administrator',
       studentOrEmployeeId: 'CESSCA-001',
+      section: '',
       avatarUrl: '',
       officeHours: 'Mon–Fri, 8:00 AM – 5:00 PM',
       bio: 'Center for Student Services, Sports, Culture, and the Arts — Pateros Technological College.',
@@ -237,7 +250,7 @@ export async function createApiApp() {
   });
 
   app.post('/api/auth/register-invite', async (req, res) => {
-    const { inviteCode, fullName, username, email, password, studentOrEmployeeId } = req.body ?? {};
+    const { inviteCode, fullName, username, email, password, studentOrEmployeeId, section } = req.body ?? {};
     if (
       typeof inviteCode !== 'string' ||
       !/^[A-Za-z0-9_-]{40,50}$/.test(inviteCode) ||
@@ -274,6 +287,7 @@ export async function createApiApp() {
       title: 'PTC Student / Applicant',
       studentOrEmployeeId:
         typeof studentOrEmployeeId === 'string' ? studentOrEmployeeId.trim() : '',
+      section: typeof section === 'string' ? section.trim() : '',
       avatarUrl: '',
       officeHours: '',
       bio: '',
@@ -303,40 +317,58 @@ export async function createApiApp() {
     res.status(201).json({ token, user: toPublicUser(createdUser) });
   });
 
-  // Standard User (Student / Applicant / Alumni) registration
+  // Open student registration
   app.post('/api/auth/register', async (req, res) => {
-    const { fullName, username, email, password, studentOrEmployeeId } = req.body ?? {};
+    const { fullName, section, email, password, studentOrEmployeeId } = req.body ?? {};
     if (
       typeof fullName !== 'string' ||
-      typeof username !== 'string' ||
+      typeof section !== 'string' ||
+      typeof studentOrEmployeeId !== 'string' ||
       typeof email !== 'string' ||
       typeof password !== 'string' ||
       !fullName.trim() ||
-      !username.trim() ||
+      !section.trim() ||
+      !studentOrEmployeeId.trim() ||
       !email.trim() ||
-      password.length < 6
+      password.length < 8 ||
+      fullName.trim().length > 160 ||
+      section.trim().length > 80 ||
+      studentOrEmployeeId.trim().length > 64 ||
+      email.trim().length > 254 ||
+      !isInstitutionalEmail(email)
     ) {
-      res.status(400).json({ error: 'Full name, username, email, and password (min 6 chars) are required.' });
+      res.status(400).json({
+        error: 'Provide your full name, section, institutional email ending in @paterostechnologicalcollege.edu.ph, Student ID, and a password of at least 8 characters.',
+      });
       return;
     }
 
-    const byEmail = await findUserByIdentifier(email);
-    const byUsername = await findUserByIdentifier(username);
-    if (byEmail || byUsername) {
-      res.status(409).json({ error: 'An account with that email or username already exists.' });
+    const normalizedEmail = email.trim().toLowerCase();
+    const normalizedStudentId = studentOrEmployeeId.trim();
+    const [existingAccount, existingStudentId] = await Promise.all([
+      findUserByIdentifier(normalizedEmail),
+      findUserByStudentId(normalizedStudentId),
+    ]);
+    if (existingAccount || existingStudentId) {
+      res.status(409).json({
+        error: existingStudentId
+          ? 'An account with that Student ID already exists.'
+          : 'An account with that email already exists.',
+      });
       return;
     }
 
     const user: StoredUser = {
       id: `usr_${crypto.randomUUID()}`,
-      username: username.trim(),
-      email: email.trim().toLowerCase(),
+      username: normalizedEmail,
+      email: normalizedEmail,
       passwordHash: hashPassword(password),
       fullName: fullName.trim(),
       role: 'user',
       department: 'All',
       title: 'PTC Student / Applicant',
-      studentOrEmployeeId: typeof studentOrEmployeeId === 'string' ? studentOrEmployeeId.trim() : '',
+      studentOrEmployeeId: normalizedStudentId,
+      section: section.trim(),
       avatarUrl: '',
       officeHours: '',
       bio: '',
@@ -344,8 +376,9 @@ export async function createApiApp() {
     };
 
     await createUser(user);
+    const emailNotification = await sendStudentRegistrationConfirmation(user);
     const token = signSessionToken(user);
-    res.status(201).json({ token, user: toPublicUser(user) });
+    res.status(201).json({ token, user: toPublicUser(user), emailNotification });
   });
 
   // Sign In
@@ -366,6 +399,88 @@ export async function createApiApp() {
     res.json({ token, user: toPublicUser(user) });
   });
 
+  app.post('/api/auth/password-reset/request', async (req, res) => {
+    const { email } = req.body ?? {};
+    if (
+      typeof email !== 'string' ||
+      email.trim().length > 254 ||
+      !isInstitutionalEmail(email)
+    ) {
+      res.status(400).json({
+        error: 'Enter your institutional email ending in @paterostechnologicalcollege.edu.ph.',
+      });
+      return;
+    }
+
+    const user = await findUserByEmail(email);
+    if (user?.role === 'user') {
+      const now = new Date();
+      const createdAt = now.toISOString();
+      const code = String(crypto.randomInt(100_000, 1_000_000));
+      const created = await createPasswordResetCode(
+        user.id,
+        hashPasswordResetCode(user.id, code),
+        createdAt,
+        new Date(now.getTime() + PASSWORD_RESET_CODE_TTL_MS).toISOString(),
+        new Date(now.getTime() - PASSWORD_RESET_RESEND_COOLDOWN_MS).toISOString()
+      );
+      if (created) {
+        const notification = await sendPasswordResetCode(user.email, code);
+        if (!notification.sent) {
+          console.error('Password reset email could not be sent:', notification.message);
+        }
+      }
+    }
+
+    res.json({ message: PASSWORD_RESET_GENERIC_MESSAGE });
+  });
+
+  app.post('/api/auth/password-reset/confirm', async (req, res) => {
+    const { email, code, newPassword, confirmPassword } = req.body ?? {};
+    if (
+      typeof email !== 'string' ||
+      email.trim().length > 254 ||
+      !isInstitutionalEmail(email) ||
+      typeof code !== 'string' ||
+      !/^\d{6}$/.test(code) ||
+      typeof newPassword !== 'string' ||
+      newPassword.length < 8 ||
+      newPassword.length > 256 ||
+      typeof confirmPassword !== 'string'
+    ) {
+      res.status(400).json({
+        error: 'Enter your institutional email, six-digit code, and a password of 8 to 256 characters.',
+      });
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      res.status(400).json({ error: 'The new passwords do not match.' });
+      return;
+    }
+
+    const user = await findUserByEmail(email);
+    const validCode = user?.role === 'user'
+      ? await consumePasswordResetCode(
+          user.id,
+          hashPasswordResetCode(user.id, code),
+          new Date().toISOString()
+        )
+      : false;
+    if (!validCode || !user) {
+      res.status(400).json({
+        error: 'The code is invalid or expired. Request a new code and try again.',
+      });
+      return;
+    }
+
+    const updated = await updateUser(user.id, { passwordHash: hashPassword(newPassword) });
+    if (!updated) {
+      res.status(500).json({ error: 'The password could not be updated. Request a new code and try again.' });
+      return;
+    }
+    res.json({ message: 'Password updated. You can now sign in.' });
+  });
+
   // Current user profile
   app.get('/api/auth/me', requireAuth, (req: AuthedRequest, res) => {
     res.json({ user: toPublicUser(req.authUser!) });
@@ -379,6 +494,7 @@ export async function createApiApp() {
       email,
       title,
       studentOrEmployeeId,
+      section,
       avatarUrl,
       officeHours,
       bio,
@@ -387,14 +503,28 @@ export async function createApiApp() {
     } = req.body ?? {};
 
     const patch: Partial<StoredUser> = {};
-    if (typeof fullName === 'string' && fullName.trim()) patch.fullName = fullName.trim();
+    if (typeof fullName === 'string' && fullName.trim()) {
+      if (fullName.trim().length > 160) {
+        res.status(400).json({ error: 'Full name must be 160 characters or fewer.' });
+        return;
+      }
+      patch.fullName = fullName.trim();
+    }
     if (email !== undefined) {
+      const emailIsValid =
+        typeof email === 'string' &&
+        email.trim().length <= 254 &&
+        (current.role === 'user'
+          ? isInstitutionalEmail(email)
+          : /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim()));
       if (
-        typeof email !== 'string' ||
-        email.trim().length > 254 ||
-        !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())
+        !emailIsValid
       ) {
-        res.status(400).json({ error: 'Enter a valid email address (maximum 254 characters).' });
+        res.status(400).json({
+          error: current.role === 'user'
+            ? 'Use your institutional email ending in @paterostechnologicalcollege.edu.ph.'
+            : 'Enter a valid email address (maximum 254 characters).',
+        });
         return;
       }
       const normalizedEmail = email.trim().toLowerCase();
@@ -406,7 +536,28 @@ export async function createApiApp() {
       patch.email = normalizedEmail;
     }
     if (typeof title === 'string') patch.title = title.trim();
-    if (typeof studentOrEmployeeId === 'string') patch.studentOrEmployeeId = studentOrEmployeeId.trim();
+    if (typeof studentOrEmployeeId === 'string') {
+      if (studentOrEmployeeId.trim().length > 64) {
+        res.status(400).json({ error: 'Student or employee ID must be 64 characters or fewer.' });
+        return;
+      }
+      const normalizedStudentId = studentOrEmployeeId.trim();
+      if (normalizedStudentId) {
+        const existingStudent = await findUserByStudentId(normalizedStudentId);
+        if (existingStudent && existingStudent.id !== current.id) {
+          res.status(409).json({ error: 'That student or employee ID is already associated with another account.' });
+          return;
+        }
+      }
+      patch.studentOrEmployeeId = normalizedStudentId;
+    }
+    if (typeof section === 'string') {
+      if (section.trim().length > 80) {
+        res.status(400).json({ error: 'Section must be 80 characters or fewer.' });
+        return;
+      }
+      patch.section = section.trim();
+    }
     if (typeof officeHours === 'string') patch.officeHours = officeHours.trim();
     if (typeof bio === 'string') patch.bio = bio.trim();
     if (typeof avatarUrl === 'string') {
@@ -440,7 +591,18 @@ export async function createApiApp() {
   });
 
   app.post('/api/users', requireSuperAdmin, async (req, res) => {
-    const { fullName, username, email, password, role, department, title, studentOrEmployeeId, officeHours } =
+    const {
+      fullName,
+      username,
+      email,
+      password,
+      role,
+      department,
+      title,
+      studentOrEmployeeId,
+      section,
+      officeHours,
+    } =
       req.body ?? {};
 
     if (
@@ -498,6 +660,7 @@ export async function createApiApp() {
       department: validDept,
       title: typeof title === 'string' ? title.trim() : validRole === 'admin' ? `${validDept} Admin` : 'Student',
       studentOrEmployeeId: typeof studentOrEmployeeId === 'string' ? studentOrEmployeeId.trim() : '',
+      section: typeof section === 'string' ? section.trim() : '',
       avatarUrl: '',
       officeHours: typeof officeHours === 'string' ? officeHours.trim() : '',
       bio: '',
@@ -730,7 +893,7 @@ export async function createApiApp() {
     });
   });
 
-  app.post('/api/appointments', async (req: AuthedRequest, res) => {
+  app.post('/api/appointments', requireAuth, async (req: AuthedRequest, res) => {
     const {
       division,
       department,
@@ -740,6 +903,8 @@ export async function createApiApp() {
       applicantName,
       applicantEmail,
       studentId,
+      applicantSection,
+      submitForStudent,
       preferredDate,
       preferredTime,
       notes,
@@ -765,9 +930,11 @@ export async function createApiApp() {
     const normalizedApplicantEmail = applicantEmail.trim().toLowerCase();
     if (
       normalizedApplicantEmail.length > 254 ||
-      !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedApplicantEmail)
+      !isInstitutionalEmail(normalizedApplicantEmail)
     ) {
-      res.status(400).json({ error: 'Enter a valid email address so we can send your request updates.' });
+      res.status(400).json({
+        error: 'Use the student’s institutional email ending in @paterostechnologicalcollege.edu.ph so we can send request updates.',
+      });
       return;
     }
     const normalizedPreferredTime = preferredTime.trim();
@@ -788,6 +955,80 @@ export async function createApiApp() {
         : 'CESSCA Services';
 
     const validDept: AdminDepartment = ADMIN_DEPARTMENTS.includes(department) ? department : 'All';
+    const user = req.authUser!;
+    if (user.role === 'admin' && !canManageDepartment(user, validDept)) {
+      res.status(403).json({ error: 'You can only submit requests for your assigned department.' });
+      return;
+    }
+
+    const submittedForStudent = submitForStudent === true;
+    if (
+      submittedForStudent &&
+      user.role !== 'admin' &&
+      user.role !== 'super_admin'
+    ) {
+      res.status(403).json({ error: 'Only service administrators can submit for a student.' });
+      return;
+    }
+    if (user.role === 'admin' && !submittedForStudent) {
+      res.status(400).json({ error: 'Select “Submit for a student” and enter the student details.' });
+      return;
+    }
+
+    const student = submittedForStudent
+      ? {
+          fullName: typeof applicantName === 'string' ? applicantName.trim() : '',
+          email: typeof applicantEmail === 'string' ? applicantEmail.trim().toLowerCase() : '',
+          studentId: typeof studentId === 'string' ? studentId.trim() : '',
+          section: typeof applicantSection === 'string' ? applicantSection.trim() : '',
+        }
+      : {
+          fullName: user.fullName,
+          email: user.email,
+          studentId: user.studentOrEmployeeId,
+          section: user.section,
+        };
+    if (!student.fullName || !student.email || !student.studentId || !student.section) {
+      res.status(400).json({
+        error: 'Complete the student name, section, institutional email, and Student ID before submitting.',
+      });
+      return;
+    }
+    if (
+      student.fullName.length > 160 ||
+      student.email.length > 254 ||
+      student.studentId.length > 64 ||
+      student.section.length > 80 ||
+      !isInstitutionalEmail(student.email)
+    ) {
+      res.status(400).json({ error: 'Check the student details and provide valid information.' });
+      return;
+    }
+
+    const registeredStudent = submittedForStudent
+      ? await findUserByStudentId(student.studentId)
+      : user;
+    if (submittedForStudent && registeredStudent && registeredStudent.role !== 'user') {
+      res.status(404).json({
+        error: 'That Student ID belongs to a non-student account. Verify the student details.',
+      });
+      return;
+    }
+    if (registeredStudent && registeredStudent.role === 'user' && (
+      registeredStudent.email.toLowerCase() !== student.email ||
+      registeredStudent.fullName.trim().toLowerCase() !== student.fullName.toLowerCase() ||
+      (registeredStudent.section.trim() &&
+        registeredStudent.section.trim().toLowerCase() !== student.section.toLowerCase())
+    )) {
+      res.status(409).json({
+        error: 'Student details do not match the registered profile. Ask the student to update their profile first.',
+      });
+      return;
+    }
+    const applicant = registeredStudent && registeredStudent.role === 'user'
+      ? { ...registeredStudent, section: registeredStudent.section.trim() || student.section }
+      : student;
+
     const refCode = `PTC-${new Date().getFullYear()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
 
     const created = await createAppointment({
@@ -798,10 +1039,13 @@ export async function createApiApp() {
       serviceName: serviceName.trim(),
       subOption: typeof subOption === 'string' ? subOption.trim() : '',
       counselorName: typeof counselorName === 'string' ? counselorName.trim() : '',
-      applicantUserId: req.authUser?.id ?? null,
-      applicantName: applicantName.trim(),
-      applicantEmail: normalizedApplicantEmail,
-      studentId: typeof studentId === 'string' ? studentId.trim() : '',
+      applicantUserId: registeredStudent?.role === 'user' ? registeredStudent.id : null,
+      applicantName: applicant.fullName,
+      applicantEmail: applicant.email,
+      studentId: 'studentOrEmployeeId' in applicant ? applicant.studentOrEmployeeId : applicant.studentId,
+      applicantSection: applicant.section,
+      submittedByUserId: submittedForStudent ? user.id : '',
+      submittedByName: submittedForStudent ? user.fullName : '',
       preferredDate: typeof preferredDate === 'string' ? preferredDate.trim() : '',
       preferredTime: normalizedPreferredTime,
       notes: typeof notes === 'string' ? notes.trim() : '',
@@ -933,7 +1177,7 @@ export async function createApiApp() {
     });
   });
 
-  app.post('/api/plumage', async (req: AuthedRequest, res) => {
+  app.post('/api/plumage', requireAuth, async (req: AuthedRequest, res) => {
     const { postType, title, content, imageUrl, authorName } = req.body ?? {};
     if (typeof title !== 'string' || !title.trim() || typeof content !== 'string' || !content.trim()) {
       res.status(400).json({ error: 'Title and content are required.' });

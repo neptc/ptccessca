@@ -49,6 +49,7 @@ const SCHEMA = [
     department TEXT NOT NULL DEFAULT 'All',
     title TEXT NOT NULL DEFAULT '',
     student_or_employee_id TEXT NOT NULL DEFAULT '',
+    section TEXT NOT NULL DEFAULT '',
     avatar_url TEXT NOT NULL DEFAULT '',
     office_hours TEXT NOT NULL DEFAULT '',
     bio TEXT NOT NULL DEFAULT '',
@@ -87,6 +88,9 @@ const SCHEMA = [
     applicant_name TEXT NOT NULL,
     applicant_email TEXT NOT NULL,
     student_id TEXT NOT NULL DEFAULT '',
+    applicant_section TEXT NOT NULL DEFAULT '',
+    submitted_by_user_id TEXT NOT NULL DEFAULT '',
+    submitted_by_name TEXT NOT NULL DEFAULT '',
     preferred_date TEXT NOT NULL DEFAULT '',
     preferred_time TEXT NOT NULL DEFAULT '',
     notes TEXT NOT NULL DEFAULT '',
@@ -130,6 +134,14 @@ const SCHEMA = [
     used_at TEXT
   )`,
   `CREATE INDEX IF NOT EXISTS idx_registration_invites_expiry ON registration_invites (expires_at, used_at)`,
+  `CREATE TABLE IF NOT EXISTS password_reset_codes (
+    user_id TEXT NOT NULL PRIMARY KEY,
+    code_hash TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    used_at TEXT
+  )`,
   `CREATE TABLE IF NOT EXISTS media_uploads (
     upload_id TEXT NOT NULL PRIMARY KEY,
     folder TEXT NOT NULL,
@@ -217,6 +229,7 @@ function mapUserRow(row: Row): StoredUser {
     department: text(row, 'department', 'All') as AdminDepartment,
     title: text(row, 'title'),
     studentOrEmployeeId: text(row, 'student_or_employee_id'),
+    section: text(row, 'section'),
     avatarUrl: text(row, 'avatar_url'),
     officeHours: text(row, 'office_hours'),
     bio: text(row, 'bio'),
@@ -251,6 +264,9 @@ function mapAppointmentRow(row: Row): ServiceSubmission {
     applicantName: text(row, 'applicant_name'),
     applicantEmail: text(row, 'applicant_email'),
     studentId: text(row, 'student_id'),
+    applicantSection: text(row, 'applicant_section'),
+    submittedByUserId: text(row, 'submitted_by_user_id'),
+    submittedByName: text(row, 'submitted_by_name'),
     preferredDate: text(row, 'preferred_date'),
     preferredTime: text(row, 'preferred_time'),
     notes: text(row, 'notes'),
@@ -301,6 +317,17 @@ export async function initStorage(): Promise<void> {
   client = createClient({ url, authToken });
   initialization = (async () => {
     await getClient().batch(SCHEMA, 'write');
+    for (const [table, column, definition] of [
+      ['users', 'section', "TEXT NOT NULL DEFAULT ''"],
+      ['appointments', 'applicant_section', "TEXT NOT NULL DEFAULT ''"],
+      ['appointments', 'submitted_by_user_id', "TEXT NOT NULL DEFAULT ''"],
+      ['appointments', 'submitted_by_name', "TEXT NOT NULL DEFAULT ''"],
+    ]) {
+      const columns = await query(`PRAGMA table_info(${table})`);
+      if (!columns.some((entry) => text(entry, 'name') === column)) {
+        await execute(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+      }
+    }
   })();
 
   try {
@@ -343,6 +370,66 @@ export async function findUserByEmail(email: string): Promise<StoredUser | null>
   return rows.length ? mapUserRow(rows[0]) : null;
 }
 
+export async function createPasswordResetCode(
+  userId: string,
+  codeHash: string,
+  createdAt: string,
+  expiresAt: string,
+  cooldownCutoff: string
+): Promise<boolean> {
+  const rowsAffected = await execute(
+    `INSERT INTO password_reset_codes (user_id, code_hash, created_at, expires_at, attempts, used_at)
+     VALUES (?, ?, ?, ?, 0, NULL)
+     ON CONFLICT(user_id) DO UPDATE SET
+       code_hash = excluded.code_hash,
+       created_at = excluded.created_at,
+       expires_at = excluded.expires_at,
+       attempts = 0,
+       used_at = NULL
+     WHERE password_reset_codes.created_at <= ?`,
+    [userId, codeHash, createdAt, expiresAt, cooldownCutoff]
+  );
+  return rowsAffected > 0;
+}
+
+export async function consumePasswordResetCode(
+  userId: string,
+  codeHash: string,
+  now: string
+): Promise<boolean> {
+  const rows = await query(
+    `SELECT user_id FROM password_reset_codes
+     WHERE user_id = ? AND code_hash = ? AND expires_at > ?
+       AND used_at IS NULL AND attempts < 5
+     LIMIT 1`,
+    [userId, codeHash, now]
+  );
+  if (!rows.length) {
+    await execute(
+      `UPDATE password_reset_codes SET attempts = attempts + 1
+       WHERE user_id = ? AND used_at IS NULL AND expires_at > ? AND attempts < 5`,
+      [userId, now]
+    );
+    return false;
+  }
+
+  const rowsAffected = await execute(
+    `UPDATE password_reset_codes SET used_at = ?
+     WHERE user_id = ? AND code_hash = ? AND expires_at > ?
+       AND used_at IS NULL AND attempts < 5`,
+    [now, userId, codeHash, now]
+  );
+  return rowsAffected === 1;
+}
+
+export async function findUserByStudentId(studentId: string): Promise<StoredUser | null> {
+  const rows = await query(
+    'SELECT * FROM users WHERE LOWER(student_or_employee_id) = LOWER(?) LIMIT 1',
+    [studentId.trim()]
+  );
+  return rows.length ? mapUserRow(rows[0]) : null;
+}
+
 export async function findUserById(id: string): Promise<StoredUser | null> {
   const rows = await query('SELECT * FROM users WHERE id = ? LIMIT 1', [id]);
   return rows.length ? mapUserRow(rows[0]) : null;
@@ -357,8 +444,8 @@ export async function createUser(user: StoredUser): Promise<StoredUser> {
   await execute(
     `INSERT INTO users (
       id, username, email, password_hash, full_name, role, department, title,
-      student_or_employee_id, avatar_url, office_hours, bio, created_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      student_or_employee_id, section, avatar_url, office_hours, bio, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       user.id,
       user.username,
@@ -369,6 +456,7 @@ export async function createUser(user: StoredUser): Promise<StoredUser> {
       user.department,
       user.title,
       user.studentOrEmployeeId,
+      user.section,
       user.avatarUrl,
       user.officeHours,
       user.bio,
@@ -392,8 +480,8 @@ export async function createFirstSuperAdmin(user: StoredUser): Promise<boolean> 
     await transaction.execute({
       sql: `INSERT INTO users (
         id, username, email, password_hash, full_name, role, department, title,
-        student_or_employee_id, avatar_url, office_hours, bio, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        student_or_employee_id, section, avatar_url, office_hours, bio, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       args: [
         user.id,
         user.username,
@@ -404,6 +492,7 @@ export async function createFirstSuperAdmin(user: StoredUser): Promise<boolean> 
         user.department,
         user.title,
         user.studentOrEmployeeId,
+        user.section,
         user.avatarUrl,
         user.officeHours,
         user.bio,
@@ -506,8 +595,8 @@ export async function registerUserWithInvite(
     await transaction.execute({
       sql: `INSERT INTO users (
         id, username, email, password_hash, full_name, role, department, title,
-        student_or_employee_id, avatar_url, office_hours, bio, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        student_or_employee_id, section, avatar_url, office_hours, bio, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       args: [
         user.id,
         user.username,
@@ -518,6 +607,7 @@ export async function registerUserWithInvite(
         department,
         role === 'admin' ? `${department} Admin` : user.title,
         user.studentOrEmployeeId,
+        user.section,
         user.avatarUrl,
         user.officeHours,
         user.bio,
@@ -546,7 +636,7 @@ export async function updateUser(
   await execute(
     `UPDATE users SET username = ?, email = ?, password_hash = ?, full_name = ?,
       role = ?, department = ?, title = ?, student_or_employee_id = ?, avatar_url = ?,
-      office_hours = ?, bio = ? WHERE id = ?`,
+      section = ?, office_hours = ?, bio = ? WHERE id = ?`,
     [
       merged.username,
       merged.email,
@@ -557,6 +647,7 @@ export async function updateUser(
       merged.title,
       merged.studentOrEmployeeId,
       merged.avatarUrl,
+      merged.section,
       merged.officeHours,
       merged.bio,
       id,
@@ -666,9 +757,10 @@ export async function createAppointment(item: ServiceSubmission): Promise<Servic
   await execute(
     `INSERT INTO appointments (
       id, reference_code, division, department, service_name, sub_option, counselor_name,
-      applicant_user_id, applicant_name, applicant_email, student_id, preferred_date,
-      preferred_time, notes, attachment_url, status, admin_notes, created_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        applicant_user_id, applicant_name, applicant_email, student_id, applicant_section,
+        submitted_by_user_id, submitted_by_name, preferred_date, preferred_time,
+      notes, attachment_url, status, admin_notes, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       item.id,
       item.referenceCode,
@@ -681,6 +773,9 @@ export async function createAppointment(item: ServiceSubmission): Promise<Servic
       item.applicantName,
       item.applicantEmail,
       item.studentId,
+      item.applicantSection,
+      item.submittedByUserId,
+      item.submittedByName,
       item.preferredDate,
       item.preferredTime,
       item.notes,

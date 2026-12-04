@@ -1,5 +1,15 @@
 export type UserRole = 'super_admin' | 'admin' | 'user';
 
+export const INSTITUTIONAL_EMAIL_DOMAIN = 'paterostechnologicalcollege.edu.ph';
+
+export function isInstitutionalEmail(value: string): boolean {
+  const email = value.trim().toLowerCase();
+  return (
+    /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) &&
+    email.endsWith(`@${INSTITUTIONAL_EMAIL_DOMAIN}`)
+  );
+}
+
 export type AdminDepartment =
   | 'All'
   | 'Admission Center'
@@ -76,6 +86,7 @@ export interface UserProfile {
   department: AdminDepartment;
   title: string;
   studentOrEmployeeId: string;
+  section: string;
   avatarUrl: string;
   officeHours: string;
   bio: string;
@@ -127,6 +138,9 @@ export interface ServiceSubmission {
   applicantName: string;
   applicantEmail: string;
   studentId: string;
+  applicantSection: string;
+  submittedByUserId: string;
+  submittedByName: string;
   preferredDate: string;
   preferredTime: string;
   notes: string;
