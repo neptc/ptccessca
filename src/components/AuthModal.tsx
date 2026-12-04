@@ -220,8 +220,8 @@ export function AuthModal({
       aria-modal="true"
       aria-label="Portal account access"
     >
-      <div className="w-full max-w-md max-h-[90vh] overflow-y-auto bg-white border border-stone-200 rounded-xl p-4 sm:p-7">
-        <div className="flex justify-end pb-2">
+      <div className="w-full max-w-md max-h-[90vh] overflow-y-auto bg-white border border-stone-200 rounded-xl p-3 sm:px-6 sm:py-4">
+        <div className="flex justify-end pb-0">
           <button
             type="button"
             onClick={onClose}
@@ -233,13 +233,13 @@ export function AuthModal({
         </div>
 
         {bootstrapLoading ? (
-          <p className="mt-5 text-sm text-stone-600">Checking CESSCA account setup...</p>
+          <p className="mt-2 text-sm text-stone-600">Checking CESSCA account setup...</p>
         ) : bootstrapError ? (
-          <p className="mt-5 text-sm text-red-700" role="alert">
+          <p className="mt-2 text-sm text-red-700" role="alert">
             Could not check CESSCA account setup: {bootstrapError} Reload the page and try again.
           </p>
         ) : !hasSuperAdmin ? (
-          <form onSubmit={handleCreateSuperAdmin} className="mt-5 space-y-4">
+          <form onSubmit={handleCreateSuperAdmin} className="mt-2 space-y-4">
             <div>
               <h2 className="font-display text-xl font-semibold text-stone-900">
                 Set up the CESSCA account
@@ -321,7 +321,7 @@ export function AuthModal({
             </button>
           </form>
         ) : authMode === 'request-reset' ? (
-        <form onSubmit={handleRequestPasswordReset} className="mt-5 space-y-4">
+        <form onSubmit={handleRequestPasswordReset} className="mt-2 space-y-4">
           <div>
             <h2 className="font-display text-xl font-semibold text-stone-900">Forgot Password?</h2>
             <p className="mt-1 text-xs text-stone-600">
@@ -371,7 +371,7 @@ export function AuthModal({
           </button>
         </form>
         ) : authMode === 'confirm-reset' ? (
-        <form onSubmit={handleConfirmPasswordReset} className="mt-5 space-y-4">
+        <form onSubmit={handleConfirmPasswordReset} className="mt-2 space-y-4">
           <div>
             <h2 className="font-display text-xl font-semibold text-stone-900">Reset Your Password</h2>
             <p className="mt-1 text-xs text-stone-600">
@@ -486,7 +486,7 @@ export function AuthModal({
           </div>
         </form>
         ) : (
-        <form onSubmit={handleSubmit} className="mt-5 space-y-4">
+        <form onSubmit={handleSubmit} className="mt-2 space-y-4">
           <div>
             <label className="block text-xs font-medium text-stone-700 mb-1.5">
               Email or Username
