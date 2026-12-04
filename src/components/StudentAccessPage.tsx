@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react';
 import { Eye, EyeOff } from 'lucide-react';
 import { api } from '../lib/api';
 import ptcLogo from '../images/ptc logo.png';
+import { TopBar } from './TopBar';
 import {
   INSTITUTIONAL_EMAIL_DOMAIN,
   isInstitutionalEmail,
@@ -67,7 +68,15 @@ export function StudentAccessPage({
   }
 
   return (
-    <main className="min-h-screen bg-[#0A3933] px-4 py-8 sm:py-12">
+    <div className="flex min-h-screen flex-col bg-[#0A3933]">
+      <TopBar
+        activeTab="homepage"
+        onSelectTab={() => {}}
+        user={null}
+        onOpenAuth={onOpenLogin}
+        onSignOut={() => {}}
+      />
+      <main className="flex flex-1 items-center justify-center px-4 py-8 sm:py-12">
       <section className="mx-auto w-full max-w-5xl overflow-hidden rounded-2xl bg-white shadow-2xl">
         <div className="grid md:grid-cols-[0.85fr_1.15fr]">
           <div className="flex flex-col justify-between bg-[#0A3933] p-6 text-white sm:p-10">
@@ -218,6 +227,7 @@ export function StudentAccessPage({
           </div>
         </div>
       </section>
-    </main>
+      </main>
+    </div>
   );
 }
